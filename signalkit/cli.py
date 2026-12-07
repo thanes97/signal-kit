@@ -1,0 +1,249 @@
+"""signalkit command line.
+
+  signalkit apps                          list apps (tier, radio, schedule)
+  signalkit run detect --arg bands='[[433e6,435e6]]'
+  signalkit daemon                        run the enabled apps on their schedules
+  signalkit devices                       RTL2832U devices on USB
+  signalkit info --serial 00000433        open a radio and print its state
+  signalkit sweep 88M 108M                quick spectrum sweep, top peaks
+  signalkit regs dump|read|write|trace    raw register access (see `signalkit regs -h`)
+  signalkit events --app basics --hours 24
+  signalkit doctor                        check optional programs and modules
+
+Add --sim to any radio command to use the built-in simulator instead of hardware.
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import logging
+import os
+import shutil
+import sys
+import time
+
+from . import __version__
+
+
+def parse_freq(s: str) -> float:
+    s = s.strip().lower().replace("hz", "")
+    mult = {"k": 1e3, "m": 1e6, "g": 1e9}.get(s[-1], 1)
+    return float(s[:-1] if s[-1] in "kmg" else s) * mult
+
+
+def parse_value(v: str):
+    try:
+        return json.loads(v)
+    except json.JSONDecodeError:
+        return v
+
+
+def _radio(args):
+    from .hal import Radio
+    return Radio.open(serial=args.serial, sim=args.sim, trace=getattr(args, "trace", False))
+
+
+# ---------------------------------------------------------------- commands
+def cmd_apps(args, cfg):
+    from .core import load_apps
+    rows = [cls().describe() for cls in load_apps().values()]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return
+    for r in rows:
+        radio = r["radio"] or "-"
+        print(f"{r['name']:<14} {r['tier']:<8} radio={radio:<4} {r['schedule']:<11} {r['title']}")
+
+
+def cmd_run(args, cfg):
+    from .core import Store, load_apps, run_app
+    apps = load_apps()
+    if args.app not in apps:
+        sys.exit(f"unknown app {args.app!r}; try `signalkit apps`")
+    if args.no_pause:
+        cfg.data["arbiter"]["manage_residents"] = False
+    extra = dict(kv.split("=", 1) for kv in args.arg)
+    extra = {k: parse_value(v) for k, v in extra.items()}
+    end = time.time() + args.seconds if args.seconds else None
+    store = Store(cfg.db_path)
+    before = time.time()
+    run_app(apps[args.app], cfg, store, args=extra, end_time=end)
+    for e in reversed(store.events(app=args.app, since=before, limit=50)):
+        print(json.dumps(e, default=str))
+
+
+def cmd_daemon(args, cfg):
+    from .core import Daemon
+    enabled = args.apps.split(",") if args.apps else None
+    Daemon(cfg, enabled).run_forever()
+
+
+def cmd_devices(args, cfg):
+    if args.sim:
+        print(json.dumps([{"serial": "SIM00001", "sim": True}]))
+        return
+    from .ll import list_usb_devices
+    print(json.dumps(list_usb_devices(), indent=2))
+
+
+def cmd_info(args, cfg):
+    with _radio(args) as r:
+        print(json.dumps(r.status(), indent=2))
+
+
+def cmd_sweep(args, cfg):
+    import numpy as np
+    with _radio(args) as r:
+        r.set_gain(args.gain)
+        f, p = r.sweep(parse_freq(args.start), parse_freq(args.stop), bin_hz=args.bin)
+        floor = float(np.median(p))
+        top = np.argsort(-p)[: args.top]
+        print(f"floor {floor:.1f} dBFS over {len(f)} bins")
+        for i in sorted(top, key=lambda i: f[i]):
+            print(f"{f[i] / 1e6:12.4f} MHz  {p[i]:7.1f} dBFS  (+{p[i] - floor:.1f} dB)")
+
+
+def cmd_regs(args, cfg):
+    from .ll import NAMED_REGS, RTL2832U, open_transport, TracingTransport
+    if args.action == "trace":
+        from .hal import Radio
+        t = TracingTransport(open_transport(args.serial, sim=args.sim))
+        r = Radio(t)
+        if args.freq:
+            mark = len(t.log)
+            r.tune(parse_freq(args.freq))
+            print(f"# tune({args.freq}) = {len(t.log) - mark} transfers")
+        log = list(t.log)
+        r.close()
+        for e in log[-args.last:]:
+            kind = _describe_transfer(e.value, e.index)
+            print(f"{e.op:3} value=0x{e.value:04x} index=0x{e.index:04x} data={e.data.hex():<8} {kind}")
+        return
+    t = open_transport(args.serial, sim=args.sim)
+    rtl = RTL2832U(t)
+    try:
+        if args.action == "dump":
+            for name, (space, page, addr, width, desc) in NAMED_REGS.items():
+                v = rtl.demod_read(page, addr, width) if space == "demod" else rtl.read_reg(page, addr, width)
+                print(f"{name:<14} {space:5} {int(page):>2}:0x{int(addr):04x} = 0x{v:0{2 * width}x}  {desc}")
+            with rtl.i2c():
+                ident = rtl.i2c_read_reg(0x34, 0x00)
+            print(f"{'tuner_id':<14} i2c    0x34:0x00 = 0x{ident:02x}  (0x69 = R820T/R820T2)")
+            return
+        space, page, addr = args.space, int(args.page, 0), int(args.addr, 0)
+        if args.action == "read":
+            if space == "demod":
+                v = rtl.demod_read(page, addr, args.len)
+            elif space == "i2c":
+                with rtl.i2c():
+                    v = rtl.i2c_read_reg(page, addr)
+            else:
+                v = rtl.read_reg(page, addr, args.len)
+            print(f"0x{v:0{2 * args.len}x}")
+        elif args.action == "write":
+            val = int(args.value, 0)
+            if space == "demod":
+                rtl.demod_write(page, addr, val, args.len)
+            elif space == "i2c":
+                with rtl.i2c():
+                    rtl.i2c_write_reg(page, addr, val)
+            else:
+                rtl.write_reg(page, addr, val, args.len)
+            print("ok")
+    finally:
+        t.close()
+
+
+def _describe_transfer(value: int, index: int) -> str:
+    block, write = index >> 8, bool(index & 0x10)
+    if block == 6:
+        return f"I2C {'write' if write else 'read'} dev 0x{value:02x}"
+    if block == 0:
+        return f"demod page {index & 0x0F} reg 0x{value >> 8:02x}"
+    return f"block {block} reg 0x{value:04x}"
+
+
+def cmd_events(args, cfg):
+    from .core import Store
+    store = Store(cfg.db_path)
+    for e in reversed(store.events(app=args.app, kind=args.kind,
+                                   since=time.time() - args.hours * 3600, limit=args.limit)):
+        print(json.dumps(e, default=str))
+
+
+def cmd_doctor(args, cfg):
+    from .core import load_apps
+    checks = {"pyusb": importlib.util.find_spec("usb") is not None,
+              "matplotlib": importlib.util.find_spec("matplotlib") is not None,
+              "mcp": importlib.util.find_spec("mcp") is not None,
+              "skyfield": importlib.util.find_spec("skyfield") is not None,
+              "faster_whisper": importlib.util.find_spec("faster_whisper") is not None}
+    for prog in ["rtl_433", "readsb", "redsea", "mlat-client", "acarsdec", "dumpvdl2", "satdump",
+                 "gnss-sdr", "systemctl"]:
+        checks[prog] = shutil.which(prog) is not None
+    for k, ok in checks.items():
+        print(f"{'ok ' if ok else '-- '} {k}")
+    print(f"\nconfig: {cfg.path or '(defaults)'}   db: {cfg.db_path}   apps: {len(load_apps())}")
+    if cfg.station.get("lat") is None:
+        print("note: set [station] lat/lon for house_scan, adsb_weather, mlat, gps, meteor_m")
+
+
+# ---------------------------------------------------------------- parser
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="signalkit", description="Two radios, one agent.")
+    p.add_argument("--config", help="path to signalkit.toml")
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def radio_opts(sp):
+        sp.add_argument("--serial", help="device serial (e.g. 00000433)")
+        sp.add_argument("--sim", action="store_true", help="use the simulator instead of hardware")
+
+    s = sub.add_parser("apps", help="list apps"); s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_apps)
+    s = sub.add_parser("run", help="run one app now")
+    s.add_argument("app"); s.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE")
+    s.add_argument("--seconds", type=float, help="stop after this many seconds")
+    s.add_argument("--no-pause", action="store_true", help="don't stop resident decoders")
+    s.add_argument("--sim", action="store_true"); s.set_defaults(fn=cmd_run)
+    s = sub.add_parser("daemon", help="run enabled apps on their schedules")
+    s.add_argument("--apps", help="comma-separated override of daemon.enabled")
+    s.add_argument("--sim", action="store_true"); s.set_defaults(fn=cmd_daemon)
+    s = sub.add_parser("devices", help="list RTL2832U devices"); radio_opts(s); s.set_defaults(fn=cmd_devices)
+    s = sub.add_parser("info", help="open a radio and show its state"); radio_opts(s); s.set_defaults(fn=cmd_info)
+    s = sub.add_parser("sweep", help="spectrum sweep"); radio_opts(s)
+    s.add_argument("start"); s.add_argument("stop")
+    s.add_argument("--bin", type=float, default=25_000); s.add_argument("--gain", type=float, default=33.8)
+    s.add_argument("--top", type=int, default=15); s.set_defaults(fn=cmd_sweep)
+    s = sub.add_parser("regs", help="raw register access"); radio_opts(s)
+    s.add_argument("action", choices=["dump", "read", "write", "trace"])
+    s.add_argument("space", nargs="?", choices=["demod", "block", "i2c"],
+                   help="demod: PAGE=page; block: PAGE=block number (1 USB, 2 SYS); i2c: PAGE=device addr")
+    s.add_argument("page", nargs="?"); s.add_argument("addr", nargs="?"); s.add_argument("value", nargs="?")
+    s.add_argument("--len", type=int, default=1, choices=[1, 2])
+    s.add_argument("--freq", help="trace: tune here after init"); s.add_argument("--last", type=int, default=60)
+    s.set_defaults(fn=cmd_regs)
+    s = sub.add_parser("events", help="show recent events")
+    s.add_argument("--app"); s.add_argument("--kind"); s.add_argument("--hours", type=float, default=24)
+    s.add_argument("--limit", type=int, default=50); s.set_defaults(fn=cmd_events)
+    s = sub.add_parser("doctor", help="check optional dependencies"); s.set_defaults(fn=cmd_doctor)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    if getattr(args, "sim", False):
+        os.environ["SIGNALKIT_SIM"] = "1"
+    from .core import Config
+    cfg = Config.load(args.config)
+    if os.environ.get("SIGNALKIT_SIM") == "1":
+        cfg.data["arbiter"]["manage_residents"] = False
+    args.fn(args, cfg)
+
+
+if __name__ == "__main__":
+    main()

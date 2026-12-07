@@ -1,0 +1,68 @@
+"""Configuration: one TOML file (see config.example.toml).
+
+Search order: $SIGNALKIT_CONFIG, ./signalkit.toml, ~/.config/signalkit/config.toml, /etc/signalkit.toml.
+"""
+from __future__ import annotations
+
+import copy
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULTS = {
+    "station": {"lat": None, "lon": None, "alt_m": 0.0, "tz": "UTC"},
+    "paths": {"db": "~/signals.db", "data": "~/signalkit-data"},
+    "radios": {
+        "A": {"serial": "00001090", "resident": "readsb", "ppm": 0},
+        "B": {"serial": "00000433", "resident": "rtl433", "ppm": 0},
+    },
+    "arbiter": {"borrow_order": ["B", "A"], "manage_residents": True, "lease_timeout_s": 600},
+    "daemon": {"enabled": ["feeds", "basics", "adsb_weather"]},
+    "apps": {},
+}
+
+SEARCH = ["./signalkit.toml", "~/.config/signalkit/config.toml", "/etc/signalkit.toml"]
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+@dataclass
+class Config:
+    data: dict = field(default_factory=lambda: copy.deepcopy(DEFAULTS))
+    path: Path | None = None
+
+    @classmethod
+    def load(cls, path: str | os.PathLike | None = None) -> "Config":
+        candidates = [path] if path else [os.environ.get("SIGNALKIT_CONFIG"), *SEARCH]
+        for c in candidates:
+            if c and Path(c).expanduser().is_file():
+                p = Path(c).expanduser()
+                with open(p, "rb") as f:
+                    return cls(_merge(DEFAULTS, tomllib.load(f)), p)
+        return cls()
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+    @property
+    def db_path(self) -> Path:
+        return Path(os.environ.get("SIGNAL_DB", self.data["paths"]["db"])).expanduser()
+
+    @property
+    def data_dir(self) -> Path:
+        p = Path(self.data["paths"]["data"]).expanduser()
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def station(self) -> dict:
+        return self.data["station"]
+
+    def app_config(self, name: str, defaults: dict) -> dict:
+        return _merge(defaults, self.data.get("apps", {}).get(name, {}))

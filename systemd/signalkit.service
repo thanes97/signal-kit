@@ -1,0 +1,14 @@
+[Unit]
+Description=Signal Kit daemon: scheduled radio apps + feeds
+After=network-online.target readsb.service rtl433.service
+Wants=network-online.target
+
+[Service]
+# Runs as root so the arbiter can pause/resume readsb and rtl433 and claim USB devices.
+Environment=SIGNALKIT_CONFIG=/etc/signalkit.toml
+ExecStart=/opt/signalkit/venv/bin/signalkit daemon
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

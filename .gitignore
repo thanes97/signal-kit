@@ -1,4 +1,6 @@
 __pycache__/
 *.pyc
 *.db
-house_scan.png
+*.egg-info/
+.pytest_cache/
+signalkit-data/

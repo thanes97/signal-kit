@@ -1,2 +1,3 @@
-mcp
-matplotlib
+# Core (pip install -e . installs these): numpy, pyusb, matplotlib
+# Optional: mcp (agent), skyfield (gps/meteor_m), faster-whisper (tower), scipy (faster de-emphasis)
+-e .[all,dev]

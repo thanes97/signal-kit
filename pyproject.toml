@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "signalkit"
+version = "0.2.0"
+description = "Two RTL-SDR radios, one agent: register-level driver, Radio API, and plugin apps."
+readme = "README.md"
+license = { text = "GPL-2.0-or-later" }
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.24", "pyusb>=1.2", "matplotlib>=3.6"]
+
+[project.optional-dependencies]
+agent = ["mcp"]
+space = ["skyfield"]
+voice = ["faster-whisper"]
+dev = ["pytest"]
+all = ["mcp", "skyfield", "faster-whisper", "scipy"]
+
+[project.scripts]
+signalkit = "signalkit.cli:main"
+signalkit-mcp = "signalkit.mcp_server:main"
+
+# Third-party apps register here too, e.g.
+# [project.entry-points."signalkit.apps"]
+# my_app = "my_package.my_module:MyApp"
+
+[tool.setuptools.packages.find]
+include = ["signalkit*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

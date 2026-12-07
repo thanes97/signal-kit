@@ -1,0 +1,55 @@
+# Signal Kit configuration. Copy to /etc/signalkit.toml (the installer does this).
+# Only set what you want to change; everything else has defaults.
+
+[station]
+# Antenna location: needed by house_scan, adsb_weather, mlat, gps, meteor_m and distances.
+# lat = 45.0          # decimal degrees
+# lon = -122.0
+alt_m = 0
+tz = "UTC"
+
+[paths]
+db = "/var/lib/signalkit/signals.db"
+data = "/var/lib/signalkit/data"       # WAVs, PNGs, IQ recordings, per app
+
+# Two radios, labelled by EEPROM serial. "resident" is the systemd unit that normally owns the
+# radio; the arbiter pauses it while an app borrows the radio, then starts it again.
+[radios.A]
+serial = "00001090"
+resident = "readsb"
+[radios.B]
+serial = "00000433"
+resident = "rtl433"
+# A third dongle dedicated to one app (e.g. same_alerts) needs no resident:
+# [radios.C]
+# serial = "00000162"
+
+[arbiter]
+borrow_order = ["B", "A"]      # "any" apps take B first, so planes keep flowing
+manage_residents = true
+lease_timeout_s = 600
+
+[daemon]
+# Apps the daemon runs on their own schedules. On-demand apps (am_sing, gps, phone_audit)
+# run from `signalkit run <app>` or the agent's run_app tool.
+enabled = ["feeds", "basics", "adsb_weather", "house_scan", "detect", "same_alerts"]
+
+[mcp]
+allow_radio_runs = false       # let the agent start radio apps through run_app
+
+# Per-app settings: anything in an app's `defaults` can be overridden here.
+[apps.meteors]
+carrier_hz = 0                 # a distant FM station you can't normally hear, e.g. 89.5e6
+
+[apps.tower]
+channels_hz = []               # airband channels within 600 kHz, e.g. [119.1e6, 119.5e6]
+
+[apps.same_alerts]
+fips_filter = []               # county FIPS codes to keep, e.g. ["41051"]; empty = all
+
+[apps.mlat]
+server = ""                    # e.g. "feed.adsb.fi:31090"
+user = "signalkit"
+
+[apps.detect]
+# classify_cmd = "/usr/local/bin/name-this-signal"   # gets the scalogram PNG path, prints a label
