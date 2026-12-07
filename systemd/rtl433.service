@@ -1,0 +1,11 @@
+[Unit]
+Description=Signal Kit radio B: rtl_433 sensor feed
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/rtl_433 -d :00000433 -f 433.92M -M time:iso -M level -F json:/var/log/rtl433.jsonl
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
