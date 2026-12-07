@@ -44,7 +44,19 @@ class PagerQuiet(App):
 | `Daily(times=["22:00"], duration_s, tz)` | Fixed times of day |
 | `Windows(fn)` | Computed windows, e.g. satellite passes: `fn(now, cfg)` yields `(start, end)`; `cfg["_station"]` holds the location |
 
-Users can override `every_minutes`, `duration_s`, `times` and `tz` in the app's config section.
+Users can override `every_minutes`, `duration_s`, `times` and `tz` in the app's config section, and `continuous = true` turns any app (even an on-demand one) into an always-on service, typically paired with `radio = "C"` for a dedicated dongle.
+
+### Radio features worth knowing
+
+| Call | Why |
+| --- | --- |
+| `ctx.radio.measurement_mode(gain_db)` | Freezes tuner and digital AGC so amplitude comparisons are meaningful |
+| `ctx.radio.set_gain_stages(lna, mixer, vga)` | Raw R820T2 gain codes |
+| `ctx.radio.check_stream(seconds)` | Counter test mode: confirms USB delivers gapless data before phase-sensitive work |
+| `ctx.radio.stream(n)` + `ctx.radio.samples_streamed` | Back-to-back chunks with an exact sample-count time base |
+| `signalkit.dsp.fft_channelize` | Many channels from one FFT |
+
+If an app needs something the `Radio` doesn't expose yet, add it to `signalkit.ll` first (one method per register operation), then wrap it in `signalkit.hal.Radio`. Apps never touch registers directly.
 
 ### The context (`ctx`)
 

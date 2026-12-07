@@ -33,6 +33,8 @@ class Radio:
         self.ppm = 0
         self.direct_sampling = 0           # 0 off, 1 I-branch, 2 Q-branch (V3 HF input)
         self.bias_tee = False
+        self.digital_agc = False
+        self.samples_streamed = 0          # running count from stream(): an exact time base
 
         self.rtl.init_baseband()
         found = R820T.probe(self.rtl)
@@ -130,6 +132,47 @@ class Radio:
 
     def set_digital_agc(self, on: bool) -> None:
         self.rtl.set_digital_agc(on)
+        self.digital_agc = on
+
+    def set_gain_stages(self, lna: int, mixer: int, vga: int) -> dict:
+        """Raw tuner gain codes (0-15 each). See R820T.set_gain_stages."""
+        res = self.tuner.set_gain_stages(lna, mixer, vga)
+        self.gain_db = res["lna_mixer_db"]
+        return res
+
+    def measurement_mode(self, gain_db: float | None = 20.7, stages: dict | None = None) -> dict:
+        """Freeze every gain stage so amplitude means something: tuner AGC off (fixed gain or
+        explicit stage codes) and RTL2832U digital AGC off. Returns the resulting gain codes."""
+        if stages:
+            self.set_gain_stages(stages["lna"], stages["mixer"], stages.get("vga", 8))
+        else:
+            self.set_gain(gain_db if gain_db is not None else 20.7)
+        self.set_digital_agc(False)
+        return self.tuner.gain_stages()
+
+    def check_stream(self, seconds: float = 2.0, chunk_bytes: int = DEFAULT_CHUNK) -> dict:
+        """Switch the demodulator to its counter test pattern and check the USB path drops nothing.
+
+        Run it before anything that needs gapless sampling (grid_meter does). Same idea as
+        `rtl_test -t`, built from the register layer.
+        """
+        self.rtl.set_test_mode(True)
+        try:
+            self.rtl.reset_buffer()
+            total = int(seconds * self.rate * 2)
+            got, jumps, lost, nxt = 0, 0, 0, None
+            t0 = time.time()
+            while got < total:
+                buf = self.rtl.read_bulk(chunk_bytes)
+                j, l, nxt = self.rtl.check_counter(buf, nxt)
+                jumps, lost, got = jumps + j, lost + l, got + len(buf)
+            elapsed = time.time() - t0
+        finally:
+            self.rtl.set_test_mode(False)
+            if getattr(self, "digital_agc", False):
+                self.rtl.set_digital_agc(True)
+        return {"bytes": got, "discontinuities": jumps, "bytes_lost_min": lost,
+                "ok": jumps == 0, "throughput_mbps": round(8 * got / max(elapsed, 1e-9) / 1e6, 1)}
 
     # ---------------------------------------------------------------- hardware features
     def set_bias_tee(self, on: bool) -> None:
@@ -173,14 +216,22 @@ class Radio:
         return (u8[0::2] + 1j * u8[1::2]).astype(np.complex64)
 
     def stream(self, chunk_samples: int = DEFAULT_CHUNK // 2) -> Iterator[np.ndarray]:
-        """Endless generator of IQ chunks; stop iterating to stop."""
+        """Endless generator of back-to-back IQ chunks (one buffer reset, then continuous reads).
+
+        `samples_streamed` counts every sample delivered since the stream started, so
+        sample_index / rate is a time base as good as the dongle's crystal. Keep per-chunk
+        processing faster than real time, or the device FIFO overflows between reads.
+        """
         self.rtl.reset_buffer()
+        self.samples_streamed = 0
         nbytes = 2 * chunk_samples
         nbytes += (-nbytes) % 512
         while True:
             raw = self.rtl.read_bulk(nbytes)
             u8 = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 127.5) / 127.5
-            yield (u8[0::2] + 1j * u8[1::2]).astype(np.complex64)
+            iq = (u8[0::2] + 1j * u8[1::2]).astype(np.complex64)
+            self.samples_streamed += len(iq)
+            yield iq
 
     def capture(self, seconds: float, discard_s: float = 0.05) -> np.ndarray:
         return self.read(int(seconds * self.rate), discard=int(discard_s * self.rate))
@@ -234,6 +285,7 @@ class Radio:
         return {"serial": self.serial, "tuner": self.tuner_name, "freq_hz": self.freq,
                 "rate_hz": self.rate, "gain_db": self.gain_db, "ppm": self.ppm,
                 "direct_sampling": self.direct_sampling, "bias_tee": self.bias_tee,
+                "digital_agc": self.digital_agc, "gain_stages": self.tuner.gain_stages(),
                 "tuner_if_hz": self.tuner.int_freq, "pll_locked": self.tuner.has_lock,
                 "filter_cal_code": self.tuner.fil_cal_code}
 

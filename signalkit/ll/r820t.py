@@ -360,6 +360,31 @@ class R820T:
             self.write_reg_mask(0x07, mix, 0x0F)
             return total
 
+    def set_gain_stages(self, lna: int, mixer: int, vga: int) -> dict:
+        """Set the three gain codes directly (0-15 each): LNA (reg 0x05), mixer (0x07), VGA (0x0C).
+
+        Turns LNA and mixer AGC off. Unlike `set_gain`, nothing is chosen for you, so the
+        amplitude scale stays fixed: what measurement apps need. Returns the codes and the
+        LNA+mixer gain from the step tables (the VGA adds roughly 3.5 dB per code on top).
+        """
+        for label, v in (("lna", lna), ("mixer", mixer), ("vga", vga)):
+            if not 0 <= int(v) <= 15:
+                raise ValueError(f"{label} gain code must be 0-15")
+        with self.rtl.i2c():
+            self.write_reg_mask(0x05, 0x10, 0x10)              # LNA manual
+            self.write_reg_mask(0x07, 0x00, 0x10)              # mixer manual
+            self.write_reg_mask(0x05, lna, 0x0F)
+            self.write_reg_mask(0x07, mixer, 0x0F)
+            self.write_reg_mask(0x0C, vga, 0x9F)
+        tenths = sum(LNA_GAIN_STEPS[1:lna + 1]) + sum(MIXER_GAIN_STEPS[1:mixer + 1])
+        return {"lna": lna, "mixer": mixer, "vga": vga, "lna_mixer_db": tenths / 10}
+
+    def gain_stages(self) -> dict:
+        """Current gain codes and AGC flags, from the shadow registers."""
+        return {"lna": self.shadow(0x05) & 0x0F, "lna_manual": bool(self.shadow(0x05) & 0x10),
+                "mixer": self.shadow(0x07) & 0x0F, "mixer_auto": bool(self.shadow(0x07) & 0x10),
+                "vga": self.shadow(0x0C) & 0x0F}
+
     # ---------------------------------------------------------------- power
     def standby(self) -> None:
         with self.rtl.i2c():

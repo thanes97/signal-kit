@@ -6,6 +6,7 @@
   signalkit devices                       RTL2832U devices on USB
   signalkit info --serial 00000433        open a radio and print its state
   signalkit sweep 88M 108M                quick spectrum sweep, top peaks
+  signalkit streamcheck --rate 2.4M       verify gapless USB streaming (counter test mode)
   signalkit regs dump|read|write|trace    raw register access (see `signalkit regs -h`)
   signalkit events --app basics --hours 24
   signalkit doctor                        check optional programs and modules
@@ -90,6 +91,13 @@ def cmd_devices(args, cfg):
 def cmd_info(args, cfg):
     with _radio(args) as r:
         print(json.dumps(r.status(), indent=2))
+
+
+def cmd_streamcheck(args, cfg):
+    with _radio(args) as r:
+        if args.rate:
+            r.set_sample_rate(parse_freq(args.rate))
+        print(json.dumps(r.check_stream(args.seconds), indent=2))
 
 
 def cmd_sweep(args, cfg):
@@ -213,6 +221,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--sim", action="store_true"); s.set_defaults(fn=cmd_daemon)
     s = sub.add_parser("devices", help="list RTL2832U devices"); radio_opts(s); s.set_defaults(fn=cmd_devices)
     s = sub.add_parser("info", help="open a radio and show its state"); radio_opts(s); s.set_defaults(fn=cmd_info)
+    s = sub.add_parser("streamcheck", help="verify gapless USB streaming (counter test mode)")
+    radio_opts(s); s.add_argument("--seconds", type=float, default=5)
+    s.add_argument("--rate", help="sample rate to test, e.g. 2.4M"); s.set_defaults(fn=cmd_streamcheck)
     s = sub.add_parser("sweep", help="spectrum sweep"); radio_opts(s)
     s.add_argument("start"); s.add_argument("stop")
     s.add_argument("--bin", type=float, default=25_000); s.add_argument("--gain", type=float, default=33.8)

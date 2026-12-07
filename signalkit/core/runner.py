@@ -9,7 +9,7 @@ import time
 import traceback
 from typing import Callable
 
-from .app import App, Continuous, OnDemand, Windows, load_apps
+from .app import App, Continuous, OnDemand, Windows, effective_schedule, load_apps
 from .arbiter import Arbiter
 from .config import Config
 from .context import Context
@@ -90,8 +90,9 @@ class Daemon:
             if name not in self.apps:
                 log.error("unknown app %r in daemon.enabled", name)
                 continue
-            if isinstance(self.apps[name].schedule, OnDemand):
-                log.warning("%s is on-demand only; skipping in daemon", name)
+            sched = effective_schedule(self.apps[name], self.config.app_config(name, self.apps[name].defaults))
+            if isinstance(sched, OnDemand):
+                log.warning("%s is on-demand only (set continuous = true to run it always)", name)
                 continue
             th = threading.Thread(target=self._loop, args=(self.apps[name],), name=name, daemon=True)
             th.start()
@@ -111,23 +112,24 @@ class Daemon:
     def _loop(self, app_cls: type[App]) -> None:
         app_cfg = {**self.config.app_config(app_cls.name, app_cls.defaults),
                    "_station": self.config.station}             # schedules may need location
+        sched = effective_schedule(app_cls, app_cfg)
         backoff = 5
-        windows = iter(app_cls.schedule.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
+        windows = iter(sched.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
         while not self.stop.is_set():
             try:
                 start, end = next(windows)
             except StopIteration:
-                if not isinstance(app_cls.schedule, Windows):
+                if not isinstance(sched, Windows):
                     return
                 if self.stop.wait(3600):                    # nothing predicted: look again later
                     return
-                windows = iter(app_cls.schedule.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
+                windows = iter(sched.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
                 continue
             except Exception:
                 log.error("%s schedule failed:\n%s", app_cls.name, traceback.format_exc())
                 if self.stop.wait(3600):
                     return
-                windows = iter(app_cls.schedule.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
+                windows = iter(sched.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
                 continue
             now = dt.datetime.now(dt.timezone.utc)
             if end is not None and end <= now:
@@ -145,8 +147,8 @@ class Daemon:
                 if self.stop.wait(backoff):
                     return
                 backoff = min(backoff * 2, 600)
-            if isinstance(app_cls.schedule, Continuous):
-                windows = iter(app_cls.schedule.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
-            elif isinstance(app_cls.schedule, Windows):
+            if isinstance(sched, Continuous):
+                windows = iter(sched.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
+            elif isinstance(sched, Windows):
                 # Computed windows (satellite passes) go stale: recompute after each one.
-                windows = iter(app_cls.schedule.windows(dt.datetime.now(dt.timezone.utc), app_cfg))
+                windows = iter(sched.windows(dt.datetime.now(dt.timezone.utc), app_cfg))

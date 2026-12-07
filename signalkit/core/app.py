@@ -141,6 +141,11 @@ class App:
                 "schedule": type(self.schedule).__name__, "requires": self.requires}
 
 
+def effective_schedule(app_cls: type["App"], cfg: dict) -> Schedule:
+    """The app's schedule, unless its config says `continuous = true` (e.g. on a dedicated dongle)."""
+    return Continuous() if cfg.get("continuous") else app_cls.schedule
+
+
 # ---------------------------------------------------------------- registry
 _REGISTRY: dict[str, type[App]] = {}
 

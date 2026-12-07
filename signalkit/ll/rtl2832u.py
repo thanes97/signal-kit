@@ -217,6 +217,28 @@ class RTL2832U:
         """Counter test pattern instead of ADC samples: great for checking the USB path."""
         self.demod_write(0, 0x19, 0x03 if on else 0x05)
 
+    @staticmethod
+    def check_counter(data: bytes, expected: int | None = None) -> tuple[int, int, int]:
+        """Verify a test-mode stream: every byte should be the previous one + 1 (mod 256).
+
+        Returns (discontinuities, bytes_lost_estimate, next_expected_byte). Pass the returned
+        next byte back in for the following buffer so gaps *between* reads are caught too.
+        The counter is 8 bits wide, so (like rtl_test -t) a loss that is an exact multiple of
+        256 bytes is invisible; the lost-byte figure is a lower bound.
+        """
+        import numpy as np
+        b = np.frombuffer(data, dtype=np.uint8)
+        if b.size == 0:
+            return 0, 0, expected or 0
+        steps = (b[1:].astype(np.int16) - b[:-1].astype(np.int16)) % 256
+        bad = steps != 1
+        jumps = int(bad.sum())
+        lost = int((steps[bad] - 1).sum())
+        if expected is not None and b[0] != expected:
+            jumps += 1
+            lost += int((int(b[0]) - expected) % 256)
+        return jumps, lost, (int(b[-1]) + 1) % 256
+
     # ---------------------------------------------------------------- GPIO / bias tee
     def gpio_output(self, gpio: int) -> None:
         bit = 1 << gpio

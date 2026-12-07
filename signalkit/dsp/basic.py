@@ -48,6 +48,31 @@ def channelize(x: np.ndarray, fs: float, offset_hz: float, out_fs: float) -> tup
     return decimate(freq_shift(x, offset_hz, fs), factor, fs), fs / factor
 
 
+def fft_channelize(x: np.ndarray, fs: float, offsets_hz, out_fs: float,
+                   passband_hz: float | None = None) -> tuple[list[np.ndarray], float]:
+    """Extract several channels from one block with a single FFT.
+
+    Each channel is the band around its offset, shifted to 0 Hz, with a raised-cosine edge
+    between `passband_hz/2` and `out_fs/2`, returned at about `out_fs`. Much cheaper than one
+    channelize() per station when you track many at once.
+    """
+    n = len(x)
+    m = max(8, int(round(n * out_fs / fs)))
+    X = np.fft.fft(x)
+    df = fs / n
+    k = np.fft.fftfreq(m, 1 / m).astype(int)                  # output bin order: 0..m/2, -m/2..-1
+    f_rel = k * df
+    half_pass = (passband_hz or 0.8 * out_fs) / 2
+    edge = np.clip((out_fs / 2 - np.abs(f_rel)) / max(out_fs / 2 - half_pass, df), 0, 1)
+    taper = 0.5 - 0.5 * np.cos(np.pi * edge)
+    out = []
+    for off in offsets_hz:
+        centre = int(round(off / df))
+        bins = X[(centre + k) % n] * taper
+        out.append((np.fft.ifft(bins) * (m / n)).astype(np.complex64))
+    return out, fs * m / n
+
+
 def fm_demod(x: np.ndarray) -> np.ndarray:
     """Instantaneous frequency in radians/sample (multiply by fs/2pi for Hz)."""
     return np.angle(x[1:] * np.conj(x[:-1])).astype(np.float32)

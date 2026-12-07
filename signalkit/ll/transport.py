@@ -164,6 +164,7 @@ class SimTransport:
     serial: str | None = "SIM00001"
     scene: Scene = field(default_factory=noise_scene)
     tuner_i2c_addr: int = 0x34
+    drop_bytes_every: int | None = None      # test mode: lose 300 bytes every N bytes (USB overflow)
 
     def __post_init__(self):
         self.blocks: dict[tuple[int, int], int] = {}
@@ -179,6 +180,8 @@ class SimTransport:
         self.rate_hz = 2.048e6
         self.t = 0.0
         self.writes: list[tuple] = []
+        self._counter = 0
+        self._since_drop = 0
 
     # control transfers ------------------------------------------------------------
     def ctrl_in(self, value, index, length):
@@ -218,6 +221,14 @@ class SimTransport:
             self.blocks[(block, value)] = val
 
     def bulk_read(self, length, timeout_ms=1000):
+        if self.demod.get((0, 0x19)) == 0x03:                    # RTL2832U counter test mode
+            out = (self._counter + np.arange(length)) % 256
+            self._counter = int(out[-1]) + 1
+            self._since_drop += length
+            if self.drop_bytes_every and self._since_drop >= self.drop_bytes_every:
+                self._counter += 300                              # bytes the host never saw
+                self._since_drop = 0
+            return out.astype(np.uint8).tobytes()
         n = length // 2
         iq = self.scene(self.center_hz, self.rate_hz, n, self.t)
         self.t += n / self.rate_hz

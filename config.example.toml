@@ -53,3 +53,16 @@ user = "signalkit"
 
 [apps.detect]
 # classify_cmd = "/usr/local/bin/name-this-signal"   # gets the scalogram PNG path, prints a label
+
+[apps.grid_meter]
+mains_hz = 60.0                # 50.0 in Europe and most of Asia
+# hf_hz = 1.5e6                # skip the hunt and use this HF frequency
+stress_mhz = 35.0              # emit `stress` when the grid is this far off nominal
+
+[apps.motion]
+# stations_hz = [95.5e6, 96.3e6, 97.1e6]   # default: strongest stations in one 2.4 MHz window
+activity_ratio = 4.0           # motion-band energy vs quiet baseline that counts as activity
+step_db = 2.0                  # persistent level shift that counts as a door/step
+# Any app can run around the clock on its own dongle:
+# continuous = true
+# radio = "C"
