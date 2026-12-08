@@ -71,9 +71,35 @@ def cmd_run(args, cfg):
     end = time.time() + args.seconds if args.seconds else None
     store = Store(cfg.db_path)
     before = time.time()
-    run_app(apps[args.app], cfg, store, args=extra, end_time=end)
+    resume = _pause_daemon_for(apps[args.app], args)
+    try:
+        run_app(apps[args.app], cfg, store, args=extra, end_time=end)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if resume:
+            subprocess.run(["systemctl", "start", "signalkit"], check=False)
+            print("(signalkit daemon resumed)", file=sys.stderr)
     for e in reversed(store.events(app=args.app, since=before, limit=50)):
         print(json.dumps(e, default=str))
+
+
+def _pause_daemon_for(app_cls, args) -> bool:
+    """The daemon holds the ESP32 serial ports exclusively. A one-off run of an app that needs
+    one (ESP-SDR apps, wifi_csi) pauses the daemon for the duration and resumes it after.
+    Returns True if it paused it."""
+    needs_port = app_cls.needs.burst or app_cls.name == "wifi_csi"
+    if args.sim or not needs_port or not shutil.which("systemctl"):
+        return False
+    active = subprocess.run(["systemctl", "is-active", "--quiet", "signalkit"]).returncode == 0
+    if not active:
+        return False
+    if os.geteuid() != 0:
+        sys.exit(f"The signalkit daemon is using the ESP32 boards. Run this with sudo "
+                 f"(it pauses the daemon and resumes it afterwards): sudo signalkit run {app_cls.name} ...")
+    subprocess.run(["systemctl", "stop", "signalkit"], check=False)
+    print("(signalkit daemon paused for this run; Ctrl-C to stop early)", file=sys.stderr)
+    return True
 
 
 def cmd_daemon(args, cfg):

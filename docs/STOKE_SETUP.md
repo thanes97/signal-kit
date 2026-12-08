@@ -6,12 +6,18 @@ About 30 minutes, most of it waiting on downloads. Everything only receives.
 
 | Part | Job in Signal Kit |
 | --- | --- |
-| **Nooelec NESDR SMArt v5** + its antennas | 24 MHz–1.7 GHz (and HF with a loop): `rtl_433` home sensors all the time, scans and HF apps on a schedule |
-| **XIAO ESP32-C5 #1** + its dual-band FPC antenna | **ESP-SDR**: raw I/Q snapshots at 2.4 and 5 GHz → `appliance_radar`, `tx_fingerprint`, `wifi_weather` |
-| **XIAO ESP32-C5 #2** + its dual-band FPC antenna | **esp-csi**: Wi-Fi channel state from your router, 100×/s → `wifi_csi` (presence, walking, breathing) |
-| USB hub (optional) | see "USB and noise" below |
+| **Nooelec NESDR SMArt v5** + its whip antennas | 0.1 MHz–1.75 GHz: `rtl_433` home sensors all the time, scans and HF apps on a schedule |
+| **XIAO ESP32-C5 #1** | **ESP-SDR**: raw I/Q snapshots at 2.4 and 5 GHz → `appliance_radar`, `tx_fingerprint`, `wifi_weather` |
+| **XIAO ESP32-C5 #2** | **esp-csi**: Wi-Fi channel state from your router, 100×/s → `wifi_csi` (presence, walking, breathing) |
+| **3× dual-band FPC antennas** (2.4 + 5 GHz, U.FL/IPEX1) | one per XIAO, one spare |
+| **2× USB-A → USB-C cables** (USB 2.0, 6 ft) | one per XIAO; the Nooelec plugs straight in |
 
-Clip each FPC antenna onto its board's U.FL socket **before** powering the board (press straight down until it clicks). Running the radio without an antenna is how small boards get hurt. The optional rod antenna Seeed sells is 2.4 GHz only; skip it, since both boards use 5 GHz too.
+### Antennas: before anything is plugged in
+
+1. Line the antenna's tiny gold plug up over the **U.FL socket** on the XIAO (the little round gold button near the edge) and **press straight down** with a fingernail until it clicks. To remove: lift straight up. Never pry sideways; the socket is good for a few dozen matings, which is why there's a spare.
+2. Stick each antenna's adhesive patch to **plastic, wood or glass, not metal**, a few centimetres from the board and its cable.
+3. **Tape everything down.** A wobbling antenna looks like motion to `wifi_csi` and smears `tx_fingerprint`'s device signatures. Same spot, same orientation, every day.
+4. Never run a XIAO without its antenna attached.
 
 ## 1. A Linux machine
 
@@ -19,7 +25,7 @@ Debian, Ubuntu or Raspberry Pi OS (a Pi 4/5 is plenty). On a Mac or Windows box,
 
 ## 2. Plug in and install
 
-Use USB-C cables that carry data (charge-only cables are the #1 "board not found" cause).
+Use the included USB-A → USB-C cables (they carry data; random charge-only cables are the #1 "board not found" cause). USB 2 ports are ideal for the XIAOs; see "USB and noise".
 
 ```bash
 git clone <this repo> signal-kit && cd signal-kit

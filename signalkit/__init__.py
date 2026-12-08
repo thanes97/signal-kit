@@ -7,4 +7,4 @@ Layers, bottom to top:
   signalkit.core   plugin apps, schedules, radio arbiter, event store, daemon
   signalkit.apps   the built-in apps (one module each)
 """
-__version__ = "0.6.0"
+__version__ = "0.6.1"

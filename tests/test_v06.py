@@ -198,3 +198,18 @@ def test_setup_script_static():
     assert "ID_MM_DEVICE_IGNORE" in rules and '"303a"' in rules and '"2838"' in rules
     overlay = (REPO / "firmware/csi/sdkconfig.signalkit").read_text()
     assert "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y" in overlay
+
+
+def test_cli_run_daemon_pause_only_for_esp32_apps(monkeypatch):
+    import argparse
+    import signalkit.cli as cli
+    apps = load_apps()
+    calls = []
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: calls.append(a) or subprocess.CompletedProcess(a, 1))
+    monkeypatch.setattr(cli.shutil, "which", lambda prog: "/bin/" + prog)
+    sim = argparse.Namespace(sim=True)
+    real = argparse.Namespace(sim=False)
+    assert cli._pause_daemon_for(apps["appliance_radar"], sim) is False
+    assert cli._pause_daemon_for(apps["detect"], real) is False          # RTL app: arbiter's job
+    assert cli._pause_daemon_for(apps["wifi_csi"], real) is False        # daemon not active (rc=1)
+    assert calls and calls[-1][0][:2] == ["systemctl", "is-active"]
