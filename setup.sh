@@ -6,6 +6,7 @@
 #   sudo ./setup.sh flash-csi     put esp-csi (Wi-Fi sensing) on the other one (Docker build)
 #   sudo ./setup.sh detect        re-detect hardware and rewrite /etc/signalkit.toml
 #   sudo ./setup.sh doctor        check dependencies, devices, firmware and services
+#   sudo ./setup.sh update [REF]  pull the latest Signal Kit (or a tag, e.g. v0.6.1) and reinstall
 #
 # Options:  --adsb  also install readsb + tar1090 (aircraft map), even with a single dongle
 #           --port DEV  (flash-*) which ESP32 to flash
@@ -24,13 +25,14 @@ ESP_CSI_REF=8633d67152db2808f141cc1595970aa9cf406045        # tested layout of c
 IDF_IMAGE=espressif/idf:release-v5.5                          # ESP32-C5 is supported from v5.5
 ESPSDR_FLASHER=https://espargos.net/espsdr/app/flash.html
 
-CMD=install; ADSB=0; PORT=""
+CMD=install; ADSB=0; PORT=""; REF=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     install|flash-sdr|flash-csi|detect|doctor) CMD=$1 ;;
+    update) CMD=update; [[ -n "${2:-}" && "${2:0:1}" != "-" ]] && { REF="$2"; shift; } ;;
     --adsb) ADSB=1 ;;
     --port) PORT="$2"; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1 (try --help)"; exit 2 ;;
   esac
   shift
@@ -285,8 +287,43 @@ do_flash_csi() {
   systemctl restart signalkit
 }
 
+# ---------------------------------------------------------------- update
+do_update() {
+  [[ -d "$REPO/.git" ]] || die "This copy isn't a git clone (zip download?). Clone it instead:
+    git clone https://github.com/thanes97/signal-kit && cd signal-kit && sudo ./setup.sh"
+  [[ -x "$SK" ]] || die "Run sudo ./setup.sh first."
+  local git=(git -C "$REPO" -c safe.directory="$REPO")
+  [[ "$REAL_USER" != root ]] && git=(sudo -u "$REAL_USER" git -C "$REPO")
+  if [[ -n "$("${git[@]}" status --porcelain --untracked-files=no)" ]]; then
+    die "You have local edits in $REPO. Commit or stash them (git stash), then update again."
+  fi
+  local before; before="$("${git[@]}" describe --tags --always)"
+  say "Fetching"
+  "${git[@]}" fetch -q --tags origin
+  if [[ -n "$REF" ]]; then
+    "${git[@]}" checkout -q "$REF" || die "No such version: $REF (see: git -C $REPO tag)"
+  else
+    "${git[@]}" checkout -q main && "${git[@]}" merge -q --ff-only origin/main \
+      || die "main has diverged from GitHub; sort it out with git, then update again"
+  fi
+  local after; after="$("${git[@]}" describe --tags --always)"
+  if [[ "$before" == "$after" ]]; then note "Already at $after."; return; fi
+  say "Reinstalling ($before -> $after)"
+  local extras="agent,flash"; "$VENV/bin/python" -c "import adi" 2>/dev/null && extras="$extras,pluto"
+  "$VENV/bin/pip" install -q "$REPO[$extras]"
+  install -m 644 "$REPO/udev/60-signalkit.rules" /etc/udev/rules.d/60-signalkit.rules
+  udevadm control --reload-rules
+  install -m 644 "$REPO/systemd/signalkit.service" /etc/systemd/system/signalkit.service
+  systemctl daemon-reload
+  systemctl stop signalkit 2>/dev/null || true
+  "$SK" doctor --hardware || true
+  systemctl start signalkit
+  note "Updated to $after. What changed: $REPO/CHANGELOG.md   (roll back: sudo ./setup.sh update $before)"
+}
+
 case "$CMD" in
   install)   do_install ;;
+  update)    do_update ;;
   flash-sdr) do_flash_sdr ;;
   flash-csi) do_flash_csi ;;
   detect)    write_config; rtl433_unit; systemctl restart rtl433 signalkit 2>/dev/null || true ;;

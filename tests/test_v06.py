@@ -193,6 +193,7 @@ def test_setup_script_static():
     assert subprocess.run(["bash", "-n", str(sh)]).returncode == 0
     text = sh.read_text()
     assert "read -rsp" in text and "rm -rf \"$work\"" in text   # password hidden, temp wiped
+    assert "do_update" in text and "--ff-only" in text                # update never rewrites history
     assert "CONFIG_EXAMPLE_WIFI_PASSWORD" not in (REPO / "firmware/csi/sdkconfig.signalkit").read_text()
     rules = (REPO / "udev/60-signalkit.rules").read_text()
     assert "ID_MM_DEVICE_IGNORE" in rules and '"303a"' in rules and '"2838"' in rules

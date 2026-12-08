@@ -17,6 +17,7 @@ Merry Christmas! In the box: one software-defined radio, two tiny 5 GHz ESP32 ra
 1. **Antennas first.** Click one flat antenna onto each XIAO board's tiny gold socket: press straight down, never sideways. Keep the third as a spare. Details: [docs/STOKE_SETUP.md](docs/STOKE_SETUP.md#antennas-before-anything-is-plugged-in).
 2. **Plug in** the Nooelec dongle and both XIAOs (with the included cables), then run:
    ```bash
+   git clone https://github.com/thanes97/signal-kit && cd signal-kit
    sudo ./setup.sh
    ```
 3. **Give each board its brain:**
@@ -25,6 +26,8 @@ Merry Christmas! In the box: one software-defined radio, two tiny 5 GHz ESP32 ra
    sudo ./setup.sh flash-csi     # board 2: Wi-Fi sensing (asks for your Wi-Fi; ~10 min first time)
    ```
 4. **Check it:** `signalkit doctor --hardware` should say *all good*.
+
+Signal Kit keeps growing (new apps, new radios). **`sudo ./setup.sh update`** pulls the latest and reinstalls; `sudo ./setup.sh update v0.7.0` (or any tag) pins a version, and the update prints the one-line rollback. Everything is simulated-tested on every change, and what's new is in [CHANGELOG.md](CHANGELOG.md).
 
 ## The first hour
 

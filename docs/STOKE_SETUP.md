@@ -28,7 +28,7 @@ Debian, Ubuntu or Raspberry Pi OS (a Pi 4/5 is plenty). On a Mac or Windows box,
 Use the included USB-A → USB-C cables (they carry data; random charge-only cables are the #1 "board not found" cause). USB 2 ports are ideal for the XIAOs; see "USB and noise".
 
 ```bash
-git clone <this repo> signal-kit && cd signal-kit
+git clone https://github.com/thanes97/signal-kit && cd signal-kit
 sudo ./setup.sh
 ```
 
@@ -74,6 +74,12 @@ Connect an agent to `signalkit-mcp` (README, "Connect your agent").
 ## USB and noise
 
 USB 3 ports, cables and hubs throw broadband noise into 2.4–2.5 GHz, right where the XIAOs listen. Keep the XIAO boards and their antennas a metre or more from USB 3 gear: plug them into USB 2 ports or use 1–2 m cables. The RTL dongle doesn't care. ESP-SDR draws a current spike when its radio starts, so give that board a port that can deliver it (a powered hub or the computer itself).
+
+## Staying current
+
+`sudo ./setup.sh update` pulls the newest Signal Kit, reinstalls and restarts (your config,
+enrollments and data stay put). `sudo ./setup.sh update v0.6.1` pins a tagged version; every
+update prints its rollback command. What changed: `CHANGELOG.md`.
 
 ## Re-running
 

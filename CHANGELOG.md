@@ -9,6 +9,7 @@
 - **Config:** `[devices.<name>]` sits alongside `[radios]` and `[espsdr]` (v0.6 configs work unchanged), and `Config.devices` merges them. `signalkit devices` shows capabilities, `--device NAME` works on `info`, `sweep` and `streamcheck` for any driver, and `doctor` lists devices. `setup` detects Plutos on USB and keeps hand-added devices across re-runs.
 - `tx_fingerprint` keeps enrollments per receiver.
 - CI on GitHub Actions; CONTRIBUTING.md; docs/DEVICES.md (including how to add a driver).
+- `sudo ./setup.sh update [TAG]` pulls the latest (or a tagged version), reinstalls and restarts, and prints a one-line rollback. Releases are tagged.
 
 ## 0.6.1
 - `START_HERE.md`: setup in four steps and a first-hour tour.

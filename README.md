@@ -32,7 +32,7 @@ Signal Kit is three things in one package:
 Nooelec NESDR SMArt v5 + two Seeed XIAO ESP32-C5 on a Linux box (a VM with USB pass-through works). Full walkthrough with pictures-in-words: [docs/STOKE_SETUP.md](docs/STOKE_SETUP.md).
 
 ```bash
-git clone <this repo> signal-kit && cd signal-kit
+git clone https://github.com/thanes97/signal-kit && cd signal-kit
 sudo ./setup.sh              # packages, udev, venv, detects everything, writes /etc/signalkit.toml
 sudo ./setup.sh flash-sdr    # board 1 -> ESP-SDR (raw 2.4/5 GHz I/Q), via the browser flasher
 sudo ./setup.sh flash-csi    # board 2 -> Wi-Fi sensing; asks for your Wi-Fi locally, builds in Docker
@@ -52,7 +52,7 @@ What runs: `rtl_433` lives on the dongle (433 MHz sensors) and lends it out for 
 2. **Antennas:** both vertical, high, near a window. Dipole arms about **6.9 cm** each for A, **17.3 cm** each for B.
 3. **Install** (Debian, Ubuntu, Raspberry Pi OS):
    ```bash
-   git clone <this repo> signal-kit && cd signal-kit && sudo ./setup.sh --adsb
+   git clone https://github.com/thanes97/signal-kit && cd signal-kit && sudo ./setup.sh --adsb
    ```
 4. **Set your location** in `/etc/signalkit.toml` (`[station] lat/lon`), then `sudo systemctl restart signalkit`.
 5. Open `http://<host>/tar1090` for the live plane map, and run `signalkit doctor` and `signalkit events --hours 1`.
@@ -274,6 +274,7 @@ See [docs/WRITING_APPS.md](docs/WRITING_APPS.md) for `Needs`, schedules, the con
 
 ## Troubleshooting
 
+- **`git clone` fails ("mismatched algorithms", "unknown repository extension"):** this repository uses git's SHA-256 object format; it needs git 2.29 or newer (Debian 12, Ubuntu 22.04 and Raspberry Pi OS bookworm are fine).
 - **No radio found / `Resource busy`:** blacklist step not applied (reboot), or a resident still owns it (`systemctl status readsb rtl433`).
 - **Only one radio listed:** the serials clash; relabel one at a time.
 - **No planes:** antenna vertical, short arms, at a window. Give it a few minutes.
