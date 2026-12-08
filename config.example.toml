@@ -17,7 +17,13 @@ data = "/var/lib/signalkit/data"       # WAVs, PNGs, IQ recordings, per app
 # antenna: "vhf" (the kit dipoles), "hf" (a loop such as the MLA-30+), or "both" (HF and VHF
 # antennas joined by a diplexer). HF apps asking for "any" radio get an HF-capable one first.
 # ppm: leave 0 and run `signalkit run wwv_clock`: the measured crystal error is saved and
-# applied automatically ([calibration] auto_ppm). A non-zero value here always wins.
+# applied automatically (# ESP32 running ESP-SDR firmware (raw I/Q bursts): wifi_weather, appliance_radar, tx_fingerprint.
+# Use a second ESP32 for wifi_csi if you want both at once (one firmware per board).
+[espsdr]
+port = "/dev/ttyACM0"
+baud = 2000000
+
+[calibration] auto_ppm). A non-zero value here always wins.
 [radios.A]
 serial = "00001090"
 resident = "readsb"
@@ -29,6 +35,12 @@ antenna = "vhf"                # "both" once the loop and a diplexer are on radi
 # A third dongle dedicated to one app (e.g. same_alerts) needs no resident:
 # [radios.C]
 # serial = "00000162"
+
+# ESP32 running ESP-SDR firmware (raw I/Q bursts): wifi_weather, appliance_radar, tx_fingerprint.
+# Use a second ESP32 for wifi_csi if you want both at once (one firmware per board).
+[espsdr]
+port = "/dev/ttyACM0"
+baud = 2000000
 
 [calibration]
 auto_ppm = true                # use the latest wwv_clock calibration for each dongle
@@ -111,3 +123,21 @@ source = "serial:/dev/ttyACM0:921600"    # or "tcp:192.168.1.50:5000", "file:/pa
 # mac = "aa:bb:cc:dd:ee:ff"    # only frames from this transmitter (your router, or an ESP32 emitter)
 report_s = 10
 window_s = 60
+
+[apps.wifi_weather]
+channels_24 = [1, 3, 6, 9, 11]
+channels_5 = [36, 44, 149, 157]   # used only on a dual-band (ESP32-C5) board
+snapshots = 40                     # per channel; more = tighter airtime intervals
+
+[apps.appliance_radar]
+window_s = 10
+# classify_cmd = "/usr/local/bin/name-this-signal"   # gets a scalogram PNG, prints a label
+
+[apps.tx_fingerprint]
+# Enroll each of YOUR devices once, held next to the board with Bluetooth on:
+#   signalkit run tx_fingerprint --arg enroll="Tom's phone" --arg seconds=60
+window_s = 60
+absent_s = 900                     # "left" after this long unseen
+
+[apps.rf_nervous_system]
+# extra_rules = [{name = "late_snack", window_s = 120, all = [{app = "appliance_radar", kind = "on", where = {appliance = "microwave_oven"}}], narrative = "Microwave at night"}]

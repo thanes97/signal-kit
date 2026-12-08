@@ -25,6 +25,16 @@ def default_radio_factory(serial: str | None, ppm: float):
     return Radio.open(serial=serial, ppm=ppm)
 
 
+_BURST_LOCKS: dict[str, threading.Lock] = {}
+
+
+def default_burst_factory(config: Config):
+    """Open the configured ESP-SDR board ([espsdr] port/baud)."""
+    from ..hal import BurstRadio
+    spec = config.data.get("espsdr", {})
+    return BurstRadio.open(spec.get("port"), int(spec.get("baud", 2_000_000)))
+
+
 def _prepare_radio(radio, app: App, cfg: dict) -> None:
     n = app.needs
     if n.direct_sampling or cfg.get("direct_sampling"):
@@ -59,7 +69,8 @@ def calibrated_ppm(store: Store, serial: str | None, config: Config) -> float | 
 def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter | None = None,
             args: dict | None = None, end_time: float | None = None,
             stop: threading.Event | None = None,
-            radio_factory: RadioFactory = default_radio_factory) -> None:
+            radio_factory: RadioFactory = default_radio_factory,
+            burst_factory=default_burst_factory) -> None:
     app = app_cls()
     app_cfg = config.app_config(app.name, app.defaults)
     ctx = Context(app=app, config=app_cfg, store=store, station=config.station,
@@ -67,6 +78,21 @@ def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter |
                   end_time=end_time, stop=stop or threading.Event())
     ctx.data_dir.mkdir(parents=True, exist_ok=True)
     app.setup(ctx)
+    if app.needs.burst:
+        # One client at a time per ESP-SDR board (the firmware leases the receiver too).
+        port = str(config.data.get("espsdr", {}).get("port"))
+        lock = _BURST_LOCKS.setdefault(port, threading.Lock())
+        if not lock.acquire(timeout=config["arbiter"]["lease_timeout_s"]):
+            raise TimeoutError(f"ESP-SDR board {port} busy")
+        try:
+            ctx.burst = burst_factory(config)
+            try:
+                app.run(ctx)
+            finally:
+                ctx.burst.close()
+        finally:
+            lock.release()
+        return
     want = app_cfg.get("radio", app.needs.radio)
     if not want:
         app.run(ctx)
@@ -94,7 +120,8 @@ def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter |
 # ---------------------------------------------------------------- daemon
 class Daemon:
     def __init__(self, config: Config, enabled: list[str] | None = None,
-                 radio_factory: RadioFactory = default_radio_factory):
+                 radio_factory: RadioFactory = default_radio_factory,
+                 burst_factory=default_burst_factory):
         self.config = config
         self.store = Store(config.db_path)
         self.arbiter = Arbiter.from_config(config)
@@ -102,6 +129,7 @@ class Daemon:
         self.enabled = enabled or config["daemon"]["enabled"]
         self.stop = threading.Event()
         self.radio_factory = radio_factory
+        self.burst_factory = burst_factory
         self.threads: list[threading.Thread] = []
 
     def start(self) -> None:
@@ -158,7 +186,7 @@ class Daemon:
             try:
                 run_app(app_cls, self.config, self.store, self.arbiter,
                         end_time=end.timestamp() if end else None, stop=self.stop,
-                        radio_factory=self.radio_factory)
+                        radio_factory=self.radio_factory, burst_factory=self.burst_factory)
                 backoff = 5
             except Exception:
                 log.error("%s crashed:\n%s", app_cls.name, traceback.format_exc())

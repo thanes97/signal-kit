@@ -94,3 +94,43 @@ What it reports, every 10 s over the last minute:
 Privacy: CSI says nothing about what anyone transmits; it only measures how the room bends
 radio waves. It does reveal when people are home and moving, so treat the event log like a
 motion-sensor log.
+
+## Raw GHz: an ESP32 as a burst receiver (ESP-SDR)
+
+[ESP-SDR](https://github.com/ESPARGOS/esp-sdr) reads raw I/Q from the ESP32's own Wi-Fi receiver
+through a factory-test "dump engine". Flash it from Chrome or Edge at
+`espargos.net/espsdr/app/flash.html`, check the live waterfall in their browser viewer, then set
+`[espsdr] port` and run `wifi_weather`, `appliance_radar` or `tx_fingerprint`.
+
+### What a snapshot is, and why it is still useful
+
+| Rate | Snapshot (16,380 samples) | Span |
+| --- | --- | --- |
+| 80 MS/s | 0.20 ms | ±40 MHz (all three Bluetooth advertising channels at once) |
+| 40 MS/s | 0.41 ms | ±20 MHz |
+| 20 MS/s | 0.82 ms | one Wi-Fi channel |
+| 4 MS/s (C5) | 4.1 ms | ±2 MHz |
+
+Between snapshots the radio is deaf while the samples cross USB. The apps are built around
+that:
+
+- **Averages are unbiased.** Airtime from random snapshots is an honest estimate; the spread
+  between snapshots gives the confidence interval `wifi_weather` reports.
+- **Long-lived emitters are easy.** A microwave runs for minutes; at tens of snapshots per second
+  `appliance_radar` sees it within a second or two.
+- **Fingerprints need the packet *start* inside a snapshot.** Chatty devices (phones advertise
+  every few hundred ms) give dozens of usable starts per minute; quiet ones take longer.
+- **Packet lengths are censored** by the window: anything longer shows as "fills the window".
+
+### Can the rate go up?
+
+The ceiling is the chip's I/O, not the firmware. 80 MS/s of 8-bit I/Q is 160 MB/s; the
+ESP32-C5/C6/S3 native USB is full-speed (12 Mbit/s), and ESP-SDR measures about 1 MB/s
+sustained on an S3. Ways forward:
+
+1. **Do the work on the chip.** Burst detection, duty cycles and even the ramp features are cheap
+   enough to run on the ESP32 and send only results; ESP-SDR already does on-chip FFTs.
+2. **ESP32-S31** (high-speed USB, Gigabit Ethernet): ESP-SDR streams up to 20 MS/s over USB and
+   40 MS/s over Ethernet there, experimentally.
+3. **More boards.** At under $10 each, one board per channel watches channels 1, 6 and 11 at once.
+4. **A real SDR** (PlutoSDR and friends) when continuous wideband capture matters more than price.

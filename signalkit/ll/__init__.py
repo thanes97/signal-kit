@@ -11,6 +11,8 @@ Named registers for `signalkit regs` live in NAMED_REGS.
 """
 from .r820t import R820T, R820T_I2C_ADDR, R828D_I2C_ADDR, GAINS_TENTHS_DB, PllLockError
 from .rtl2832u import RTL2832U, Block, SysReg, UsbReg, XTAL_HZ
+from .espsdr import (RATE_CODES_MSPS, EspSdr, EspSdrError, SimEspSdrPort, open_esp_port,
+                     rate_code_for)
 from .transport import (SimTransport, TracingTransport, Transport, UsbTransport,
                         list_usb_devices, noise_scene)
 
@@ -40,7 +42,8 @@ NAMED_REGS = {
 __all__ = ["RTL2832U", "R820T", "Block", "SysReg", "UsbReg", "XTAL_HZ", "R820T_I2C_ADDR",
            "R828D_I2C_ADDR", "GAINS_TENTHS_DB", "PllLockError", "SimTransport",
            "TracingTransport", "Transport", "UsbTransport", "list_usb_devices", "noise_scene",
-           "NAMED_REGS", "open_transport"]
+           "NAMED_REGS", "open_transport", "EspSdr", "EspSdrError", "SimEspSdrPort",
+           "open_esp_port", "rate_code_for", "RATE_CODES_MSPS"]
 
 
 def open_transport(serial: str | None = None, index: int = 0, sim: bool = False) -> Transport:

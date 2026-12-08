@@ -391,7 +391,7 @@ def test_registry_has_v04_apps():
     assert {"wwv_clock", "flare_watch", "propagation", "ft8_map", "am_dx", "sferics", "wefax",
             "wifi_csi"} <= names
     import signalkit.apps as builtin
-    assert len(builtin.__all__) == 26 and set(builtin.__all__) <= names
+    assert len(builtin.__all__) >= 26 and set(builtin.__all__) <= names
 
 
 def test_wefax_app_end_to_end(cfg):

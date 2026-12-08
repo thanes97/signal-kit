@@ -39,6 +39,8 @@ class Needs:
     external:  True when an external program opens the USB device itself (by serial); the app
                then gets `ctx.radio_serial` instead of an open `ctx.radio`
     freq_hz / rate_hz / gain_db / bias_tee / direct_sampling: applied to the Radio before run()
+    burst:     True for apps that use an ESP32 running ESP-SDR ([espsdr] port): the app gets
+               `ctx.burst` (a hal.BurstRadio) and no RTL-SDR
     band:      "hf" or "vhf": which antenna the app wants. With radio="any" the arbiter prefers
                radios whose configured `antenna` covers this band (see [radios] in the config).
     """
@@ -50,6 +52,7 @@ class Needs:
     bias_tee: bool = False
     direct_sampling: int = 0
     band: str | None = None
+    burst: bool = False
 
 
 # ---------------------------------------------------------------- schedules
@@ -141,7 +144,7 @@ class App:
     def describe(self) -> dict:
         return {"name": self.name, "title": self.title, "summary": self.summary,
                 "tier": self.tier, "radio": self.needs.radio, "external": self.needs.external,
-                "band": self.needs.band,
+                "band": self.needs.band, "burst": self.needs.burst,
                 "schedule": type(self.schedule).__name__, "requires": self.requires}
 
 

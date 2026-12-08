@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "signalkit"
-version = "0.4.0"
+version = "0.5.0"
 description = "Two RTL-SDR radios, one agent: register-level driver, Radio API, and plugin apps."
 readme = "README.md"
 license = { text = "GPL-2.0-or-later" }

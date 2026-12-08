@@ -1,12 +1,13 @@
 # Signal Kit 📡
 
-**Two radios, one agent.** Two RTL-SDR Blog V3 dongles turn an always-on Linux box into a listening post: every aircraft overhead, the neighborhood's sensor chatter, weather alerts, meteors, satellites, and your own experiments on the raw signal. Add an HF loop and the ionosphere joins in (solar flares, world beacons, an atomic clock); add a $10 ESP32 and Wi-Fi itself becomes a room sensor. Everything only receives.
+**Two radios, one agent.** Two RTL-SDR Blog V3 dongles turn an always-on Linux box into a listening post: every aircraft overhead, the neighborhood's sensor chatter, weather alerts, meteors, satellites, and your own experiments on the raw signal. Add an HF loop and the ionosphere joins in (solar flares, world beacons, an atomic clock); add a $10 ESP32 and Wi-Fi itself becomes a room sensor, or a raw 2.4/5 GHz receiver. Everything only receives.
 
 Signal Kit is three things in one package:
 
 - **A register-level driver** for the RTL2832U + R820T2, in Python (`signalkit.ll`)
 - **A high-level `Radio` API** built only on those register calls (`signalkit.hal`)
-- **A plugin framework** with 26 built-in apps, a radio arbiter that shares two dongles between them, and an MCP server so an agent can use all of it (`signalkit.core`, `signalkit.apps`)
+- **A driver for ESP32 boards running ESP-SDR** (raw I/Q bursts from the Wi-Fi radio, `signalkit.ll.espsdr` + `signalkit.hal.BurstRadio`)
+- **A plugin framework** with 30 built-in apps, a radio arbiter that shares two dongles between them, and an MCP server so an agent can use all of it (`signalkit.core`, `signalkit.apps`)
 
 ```
  agent ◄── MCP: planes_overhead · app_events · run_app · sql_query ...
@@ -46,6 +47,7 @@ Add `--extras` to the installer for redsea, multimon-ng, skyfield and faster-whi
 | Add | Unlocks | Notes |
 | --- | --- | --- |
 | **HF active loop** (MLA-30+ class, 0.5–30 MHz) on radio B's SMA port | the 🌐 HF apps below | Direct sampling (Q branch) covers ~0.5–28.8 MHz; set `antenna = "hf"` (or `"both"` with an HF/VHF diplexer, so `rtl_433` keeps its dipole). The loop's own USB power injector feeds it; leave the bias tee off. |
+| **ESP32 board running ESP-SDR** (ESP32-C5: 2.4 + 5 GHz) on USB | 🛰️ raw-GHz apps below | Flash from Chrome at espargos.net/espsdr/app/flash.html; set `[espsdr] port`. |
 | **ESP32 board** (ESP32-S3 for 2.4 GHz; ESP32-C5 for 2.4 + 5 GHz) on USB | 📶 `wifi_csi` | Flash Espressif's esp-csi receiver firmware; see [docs/HF_AND_WIFI.md](docs/HF_AND_WIFI.md). Two boards (one transmitting, one receiving) give a steadier link than your router's traffic. |
 | **WSJT-X** (`apt install wsjtx`) | `ft8_map` decoding | Provides `jt9` and `wsprd`. |
 
@@ -87,6 +89,20 @@ The ranked list of ideas, implemented. 🟢 weekend · 🟡 project · 🔴 rese
 | `am_dx` | 🟡 | hourly | The whole AM band in one capture: every carrier per channel to 0.1 Hz. Night brings co-channel skywave stations, each with its own frequency fingerprint | — |
 | `sferics` | 🟡 | on demand | Lightning crashes and power-line arcing from broadband impulses; `storm` events, mains-periodicity test separates arcing from lightning | — |
 | `wefax` | 🟡 | on demand | HF weather-fax charts: start/stop tones, FM discriminator, slant measured from the phasing pulse and corrected, PNG out. US stations may end soon (NWS proposal, 2026) | — |
+
+**🛰️ Raw GHz (needs an ESP32 with ESP-SDR firmware).** Bursts of up to 16,380 samples (0.2 ms at 80 MS/s, 0.8 ms at 20 MS/s) with gaps between them: statistics over many snapshots, not continuous streams.
+
+| App | Effort | Runs | What it does | Extra software |
+|-----|--------|------|--------------|----------------|
+| `wifi_weather` | 🟡 | every 30 min | Airtime with 95 % intervals, packet mix (Wi-Fi OFDM vs Bluetooth/802.15.4-style), duration bins and Haar-wavelet "texture" per channel, 2.4 and 5 GHz; recommends the quietest channel | — |
+| `appliance_radar` | 🟡 | continuous | Microwave ovens (wandering constant-envelope magnetron), frequency hoppers, continuous wideband senders; `on`/`off` events with durations, scalogram PNG + `classify_cmd` hook | — |
+| `tx_fingerprint` | 🔴 | continuous | Recognises **your enrolled** devices by their Bluetooth turn-on transients (data-independent CFO from the squared-MSK line pair, I/Q imbalance, ramp time, db4 wavelet energies of ramp and settling); `seen`/`arrived`/`left`; strangers are only counted, never stored | — |
+
+**🧠 Fusion (no radio).**
+
+| App | Effort | Runs | What it does | Extra software |
+|-----|--------|------|--------------|----------------|
+| `rf_nervous_system` | 🔴 | continuous | Reads every app's events plus rtl_433 sensor rows and fuses them with declarative rules into `episode` events: arrivals and departures (fingerprint + door sensor + Wi-Fi motion), strangers, cooking, resting (breathing), storms, flares, Wi-Fi weather. Add your own rules in config | — |
 
 **📶 Wi-Fi sensing (needs an ESP32, no radio).**
 
@@ -206,9 +222,10 @@ See [docs/WRITING_APPS.md](docs/WRITING_APPS.md) for `Needs`, schedules, the con
 
 ## Status: read this
 
-- **Tested against a simulator, not yet on hardware.** 92 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, and breathing at 15/min recovered from synthetic CSI). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
+- **Tested against a simulator, not yet on hardware.** 105 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, breathing at 15/min recovered from synthetic CSI, the ESP-SDR protocol including CRC recovery, synthetic Bluetooth devices told apart by their transients while a stranger is rejected, a simulated microwave oven detected, and arrival episodes fused from fingerprint + door + motion events). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
 - **External decoders' flags vary by version.** `acars`, `balloons`, `meteor_m` and `gps` (GNSS-SDR) take command templates from the config for that reason.
 - **`phone_audit`, `detect` and `motion` measure energy only.** They never decode anyone's traffic.
+- **ESP-SDR is new (Oct 2026) and partly AI-written by its authors;** the protocol here follows its docs/protocol.md. `tx_fingerprint` is research-grade: expect it to work for a handful of your own devices nearby, and re-enroll if matching drifts.
 - **`flare_watch`, `wifi_csi`, `sferics` thresholds are first guesses.** Real fadeouts, real rooms and real storms will need tuning (`drop_db`, `breath_quality`, `k_sigma`).
 - **Crystal correction before v0.4 only adjusted the sample rate,** not the tuned frequency. v0.4 corrects all three (resampler, DDC, tuner PLL) like librtlsdr does.
 - **`motion` and `grid_meter` are research-grade.** How strongly people disturb FM multipath, and how clean the local RF hash is, varies a lot between homes: expect to tune `activity_ratio`, `step_db`, `gain_db` and `hf_hz`.
@@ -226,4 +243,4 @@ Everything here only receives. In the US, receiving ADS-B, NOAA, airband voice a
 
 ## Credits
 
-The register layer is a Python port of [librtlsdr](https://github.com/osmocom/rtl-sdr)'s RTL2832U and R82xx register sequences, so Signal Kit is GPL-2.0-or-later like librtlsdr. HF timing and beacon data come from NIST (WWV time-code format, SP 250-67), NCDXF (beacon schedule and locations) and NOAA SWPC (GOES X-ray JSON). Built to work alongside [WSJT-X](https://wsjt.sourceforge.io), [Espressif esp-csi](https://github.com/espressif/esp-csi), [rtl_433](https://github.com/merbanan/rtl_433), [readsb](https://github.com/wiedehopf/readsb), [tar1090](https://github.com/wiedehopf/tar1090), [redsea](https://github.com/windytan/redsea), [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), [SatDump](https://github.com/SatDump/SatDump), [GNSS-SDR](https://gnss-sdr.org), and [RTL-SDR Blog](https://www.rtl-sdr.com) hardware.
+The register layer is a Python port of [librtlsdr](https://github.com/osmocom/rtl-sdr)'s RTL2832U and R82xx register sequences, so Signal Kit is GPL-2.0-or-later like librtlsdr. HF timing and beacon data come from NIST (WWV time-code format, SP 250-67), NCDXF (beacon schedule and locations) and NOAA SWPC (GOES X-ray JSON). Raw-GHz capture relies on [ESP-SDR](https://github.com/ESPARGOS/esp-sdr) by the ESPARGOS project (GPL-3.0). Built to work alongside [WSJT-X](https://wsjt.sourceforge.io), [Espressif esp-csi](https://github.com/espressif/esp-csi), [rtl_433](https://github.com/merbanan/rtl_433), [readsb](https://github.com/wiedehopf/readsb), [tar1090](https://github.com/wiedehopf/tar1090), [redsea](https://github.com/windytan/redsea), [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), [SatDump](https://github.com/SatDump/SatDump), [GNSS-SDR](https://gnss-sdr.org), and [RTL-SDR Blog](https://www.rtl-sdr.com) hardware.

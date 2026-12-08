@@ -25,6 +25,7 @@ class Context:
     radio: "Radio | None" = None       # open Radio when Needs.radio is set and not external
     radio_serial: str | None = None    # device serial when Needs.external
     radio_role: str | None = None
+    burst: object = None               # hal.BurstRadio for Needs(burst=True) apps
     antenna: str | None = None         # the leased radio's configured antenna (vhf/hf/both)
     end_time: float | None = None      # epoch seconds when the window closes
     args: dict = field(default_factory=dict)   # CLI/agent overrides for on-demand runs

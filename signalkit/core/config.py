@@ -19,6 +19,9 @@ DEFAULTS = {
     },
     # auto_ppm: when a radio's ppm is 0, use the latest wwv_clock calibration for its serial
     "calibration": {"auto_ppm": True, "max_age_days": 60},
+    # ESP32 running ESP-SDR firmware (raw 2.4/5 GHz bursts) for wifi_weather, appliance_radar,
+    # tx_fingerprint. A second ESP32 can run esp-csi for wifi_csi at the same time.
+    "espsdr": {"port": "/dev/ttyACM0", "baud": 2_000_000},
     "arbiter": {"borrow_order": ["B", "A"], "manage_residents": True, "lease_timeout_s": 600},
     "daemon": {"enabled": ["feeds", "basics", "adsb_weather"]},
     "apps": {},
