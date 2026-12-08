@@ -284,3 +284,37 @@ class RTL2832U:
     def read_eeprom(self, offset: int = 0, length: int = 256) -> bytes:
         self.i2c_write(EEPROM_ADDR, bytes([offset]))
         return b"".join(self.i2c_read(EEPROM_ADDR, 1) for _ in range(length))
+
+    def usb_strings(self) -> dict:
+        """Manufacturer / product / serial as stored in the dongle's EEPROM."""
+        return parse_eeprom_strings(self.read_eeprom(0, 256))
+
+
+def parse_eeprom_strings(ee: bytes) -> dict:
+    """librtlsdr EEPROM layout: signature 0x28 0x32, VID, PID, config bytes, then three USB string
+    descriptors from offset 9, each [length][0x03][UTF-16LE...]. Empty dict if unreadable."""
+    if len(ee) < 16 or ee[0] != 0x28 or ee[1] != 0x32:
+        return {}
+    out, pos = {}, 9
+    for key in ("manufacturer", "product", "serial"):
+        if pos + 2 > len(ee):
+            break
+        n = ee[pos]
+        if n < 2 or ee[pos + 1] != 0x03 or pos + n > len(ee):
+            break
+        out[key] = ee[pos + 2:pos + n].decode("utf-16-le", errors="replace").rstrip("\x00")
+        pos += n
+    out["vid"] = ee[2] | ee[3] << 8
+    out["pid"] = ee[4] | ee[5] << 8
+    return out
+
+
+def build_eeprom(manufacturer: str, product: str, serial: str, vid: int = 0x0BDA,
+                 pid: int = 0x2838) -> bytes:
+    """Inverse of parse_eeprom_strings (used by the simulator and tests; Signal Kit never writes
+    a real EEPROM)."""
+    body = bytearray([0x28, 0x32, vid & 0xFF, vid >> 8, pid & 0xFF, pid >> 8, 0xA5, 0x16, 0x02])
+    for txt in (manufacturer, product, serial):
+        enc = txt.encode("utf-16-le")
+        body += bytes([len(enc) + 2, 0x03]) + enc
+    return bytes(body) + bytes(256 - len(body))

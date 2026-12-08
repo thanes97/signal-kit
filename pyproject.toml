@@ -4,18 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "signalkit"
-version = "0.5.0"
-description = "Two RTL-SDR radios, one agent: register-level driver, Radio API, and plugin apps."
+version = "0.6.0"
+description = "RTL-SDR + ESP32 radios, one agent: register-level drivers, Radio API, and plugin apps."
 readme = "README.md"
 license = { text = "GPL-2.0-or-later" }
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.24", "pyusb>=1.2", "matplotlib>=3.6"]
+dependencies = ["numpy>=1.24", "pyusb>=1.2", "matplotlib>=3.6", "pyserial>=3.5"]
 
 [project.optional-dependencies]
 agent = ["mcp"]
 space = ["skyfield"]
 voice = ["faster-whisper"]
 csi = ["pyserial"]
+flash = ["esptool>=5"]
 dev = ["pytest"]
 all = ["mcp", "skyfield", "faster-whisper", "scipy", "pyserial"]
 

@@ -12,18 +12,22 @@ tz = "UTC"
 db = "/var/lib/signalkit/signals.db"
 data = "/var/lib/signalkit/data"       # WAVs, PNGs, IQ recordings, per app
 
-# Two radios, labelled by EEPROM serial. "resident" is the systemd unit that normally owns the
-# radio; the arbiter pauses it while an app borrows the radio, then starts it again.
-# antenna: "vhf" (the kit dipoles), "hf" (a loop such as the MLA-30+), or "both" (HF and VHF
-# antennas joined by a diplexer). HF apps asking for "any" radio get an HF-capable one first.
-# ppm: leave 0 and run `signalkit run wwv_clock`: the measured crystal error is saved and
-# applied automatically (# ESP32 running ESP-SDR firmware (raw I/Q bursts): wifi_weather, appliance_radar, tx_fingerprint.
-# Use a second ESP32 for wifi_csi if you want both at once (one firmware per board).
-[espsdr]
-port = "/dev/ttyACM0"
-baud = 2000000
-
-[calibration] auto_ppm). A non-zero value here always wins.
+# Radios, labelled by EEPROM serial. A [radios] table here REPLACES the defaults (so a one-
+# dongle station lists just radio A). `sudo ./setup.sh` / `signalkit setup --write` writes this
+# section for whatever is plugged in.
+# resident: the service that normally owns the radio; the arbiter pauses it while an app
+#   borrows the radio, then starts it again.
+# antenna: "vhf" (the kit whips/dipoles), "hf" (a loop such as the MLA-30+), or "both" (HF and
+#   VHF on one port: a diplexer, or a dongle with one built in like the Nooelec SMArt v5).
+# ppm: leave 0 and run `signalkit run wwv_clock`: the measured crystal error is saved and applied
+#   automatically ([calibration] auto_ppm). A non-zero value here always wins.
+#
+# Stoke build (one Nooelec SMArt v5):
+#   [radios.A]
+#   serial = "38923712"
+#   resident = "rtl433"
+#
+# Classic two-dongle layout:
 [radios.A]
 serial = "00001090"
 resident = "readsb"
@@ -37,7 +41,8 @@ antenna = "vhf"                # "both" once the loop and a diplexer are on radi
 # serial = "00000162"
 
 # ESP32 running ESP-SDR firmware (raw I/Q bursts): wifi_weather, appliance_radar, tx_fingerprint.
-# Use a second ESP32 for wifi_csi if you want both at once (one firmware per board).
+# A second ESP32 running esp-csi feeds wifi_csi ([apps.wifi_csi] source). Stable names under
+# /dev/serial/by-id survive replugging; setup writes those.
 [espsdr]
 port = "/dev/ttyACM0"
 baud = 2000000
@@ -48,6 +53,7 @@ max_age_days = 60
 
 [arbiter]
 borrow_order = ["B", "A"]      # "any" apps take B first, so planes keep flowing
+# residents = "auto"           # systemd on Linux; "none" if you manage rtl_433 yourself
 manage_residents = true
 lease_timeout_s = 600
 
@@ -120,6 +126,7 @@ freq_hz = 8682e3               # assigned frequency; the app tunes 1.9 kHz lower
 
 [apps.wifi_csi]
 source = "serial:/dev/ttyACM0:921600"    # or "tcp:192.168.1.50:5000", "file:/path/csi.log"
+                                          # (/dev/serial/by-id/... paths with colons are fine)
 # mac = "aa:bb:cc:dd:ee:ff"    # only frames from this transmitter (your router, or an ESP32 emitter)
 report_s = 10
 window_s = 60
@@ -131,6 +138,9 @@ snapshots = 40                     # per channel; more = tighter airtime interva
 
 [apps.appliance_radar]
 window_s = 10
+# Sharing one ESP-SDR board between apps: give each a slice (setup writes these).
+# every_minutes = 10
+# duration_s = 240              # or continuous = true on a board of its own
 # classify_cmd = "/usr/local/bin/name-this-signal"   # gets a scalogram PNG, prints a label
 
 [apps.tx_fingerprint]

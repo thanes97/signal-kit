@@ -1,0 +1,12 @@
+# rtl_433 appends JSON forever; Signal Kit's feeds app has already copied each line into
+# signals.db, and it re-opens the file when it shrinks, so copytruncate is safe.
+/var/log/rtl433.jsonl {
+    weekly
+    rotate 4
+    maxsize 50M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

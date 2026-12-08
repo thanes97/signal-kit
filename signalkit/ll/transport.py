@@ -166,11 +166,13 @@ class SimTransport:
     tuner_i2c_addr: int = 0x34
     drop_bytes_every: int | None = None      # test mode: lose 300 bytes every N bytes (USB overflow)
     xtal_ppm_error: float = 0.0              # how fast this simulated crystal runs, in ppm
+    eeprom: bytes | None = None              # 256-byte EEPROM image (see ll.rtl2832u.build_eeprom)
 
     def __post_init__(self):
         self.blocks: dict[tuple[int, int], int] = {}
         self.demod: dict[tuple[int, int], int] = {}
-        self.i2c_regs = {self.tuner_i2c_addr: [0] * 32, 0xA0: list(range(256))}
+        self.i2c_regs = {self.tuner_i2c_addr: [0] * 32,
+                         0xA0: list(self.eeprom) if self.eeprom else list(range(256))}
         self.i2c_ptr = {self.tuner_i2c_addr: 0, 0xA0: 0}
         # Status registers as the chip returns them (bit-reversed on the wire).
         r = self.i2c_regs[self.tuner_i2c_addr]
@@ -194,6 +196,8 @@ class SimTransport:
             if addr == self.tuner_i2c_addr and length > 1:
                 ptr = 0                                  # R82xx block reads start at reg 0
             data = bytes(regs[(ptr + i) % len(regs)] for i in range(length))
+            if addr != self.tuner_i2c_addr:              # 24Cxx EEPROM: address auto-increments
+                self.i2c_ptr[addr] = (ptr + length) % len(regs)
             return data
         if block == 0:                                   # demodulator page read
             page, addr = index & 0x0F, value >> 8

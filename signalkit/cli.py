@@ -21,6 +21,8 @@ import json
 import logging
 import os
 import shutil
+from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -84,8 +86,57 @@ def cmd_devices(args, cfg):
     if args.sim:
         print(json.dumps([{"serial": "SIM00001", "sim": True}]))
         return
-    from .ll import list_usb_devices
-    print(json.dumps(list_usb_devices(), indent=2))
+    from dataclasses import asdict
+    from .core.devices import list_esp_ports, list_rtl, probe
+    out = {"rtl_sdr": [asdict(r) for r in list_rtl()],
+           "esp32": [asdict(probe(b) if args.probe else b) for b in list_esp_ports()]}
+    print(json.dumps(out, indent=2))
+
+
+def cmd_setup(args, cfg):
+    """Detect hardware, probe ESP32 firmware, print the plan, optionally write the config."""
+    from .core.devices import list_esp_ports, list_rtl, plan_config, probe, to_toml
+    rtls = list_rtl()
+    boards = [probe(b) for b in list_esp_ports()]
+    lat = lon = None
+    old = {}
+    if args.write and Path(args.write).expanduser().exists():
+        import tomllib
+        try:
+            old = tomllib.loads(Path(args.write).expanduser().read_text())
+        except Exception:
+            old = {}
+    if args.station:
+        lat, lon = (float(x) for x in args.station.split(","))
+    elif old.get("station", {}).get("lat") is not None:       # keep the location on re-runs
+        lat, lon = old["station"]["lat"], old["station"].get("lon")
+    plan, notes = plan_config(rtls, boards, lat, lon)
+    for role, spec in plan.get("radios", {}).items():         # keep measured ppm per dongle
+        for o in old.get("radios", {}).values():
+            if o.get("serial") == spec.get("serial") and o.get("ppm"):
+                spec["ppm"] = o["ppm"]
+    print(f"RTL-SDR dongles: {len(rtls)}")
+    for r in rtls:
+        print(f"  #{r.index}: {r.manufacturer or '?'} {r.product or '?'}  serial {r.serial or '?'}")
+    print(f"ESP32 boards: {len(boards)}")
+    for b in boards:
+        print(f"  {b.device}: {b.role}{' (' + b.family + ')' if b.family else ''}")
+    print()
+    for n in notes:
+        print(f"- {n}")
+    text = "# Written by `signalkit setup`. Edit freely; re-run setup to regenerate.\n\n" + to_toml(plan)
+    if args.write:
+        path = Path(args.write).expanduser()
+        if path.exists() and not args.force:
+            print(f"\n{path} exists; use --force to overwrite (a .bak copy is kept).")
+            return 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            path.with_suffix(path.suffix + ".bak").write_text(path.read_text())
+        path.write_text(text)
+        print(f"\nwrote {path}")
+    else:
+        print("\n--- config (use --write PATH to save) ---\n" + text)
 
 
 def cmd_info(args, cfg):
@@ -189,7 +240,7 @@ def cmd_doctor(args, cfg):
               "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
               "pyserial (wifi_csi)": importlib.util.find_spec("serial") is not None}
     for prog in ["rtl_433", "readsb", "redsea", "mlat-client", "acarsdec", "dumpvdl2", "satdump",
-                 "gnss-sdr", "jt9", "wsprd", "systemctl"]:
+                 "gnss-sdr", "jt9", "wsprd", "systemctl", "launchctl", "docker"]:
         checks[prog] = shutil.which(prog) is not None
     for k, ok in checks.items():
         print(f"{'ok ' if ok else '-- '} {k}")
@@ -199,7 +250,50 @@ def cmd_doctor(args, cfg):
               "flare_watch, propagation, ft8_map")
     for role, spec in cfg["radios"].items():
         print(f"radio {role}: serial {spec.get('serial')}  antenna {spec.get('antenna', 'vhf')}  "
-              f"ppm {spec.get('ppm', 0)}")
+              f"ppm {spec.get('ppm', 0)}  resident {spec.get('resident')}")
+    if args.hardware:
+        _doctor_hardware(cfg)
+
+
+def _doctor_hardware(cfg):
+    """Is the configured hardware actually there and running the expected firmware?"""
+    from .core.devices import list_esp_ports, list_rtl, probe
+    problems = []
+    rtls = list_rtl()
+    want = [s.get("serial") for s in cfg["radios"].values()]
+    have = {r.serial for r in rtls}
+    for w in want:
+        if w and w not in have:
+            problems.append(f"radio serial {w} not found (found: {sorted(x for x in have if x) or 'none'})")
+    if len(rtls) < len(want):
+        problems.append(f"{len(want)} radios configured, {len(rtls)} plugged in")
+    boards = {b.device: b for b in list_esp_ports()}
+    esp = cfg.data.get("espsdr", {}).get("port")
+    csi = cfg.data.get("apps", {}).get("wifi_csi", {}).get("source", "")
+    daemon = cfg["daemon"]["enabled"]
+    if any(a in daemon for a in ("appliance_radar", "wifi_weather", "tx_fingerprint")):
+        if esp not in boards:
+            problems.append(f"ESP-SDR board {esp} not present")
+        else:
+            role = probe(boards[esp]).role
+            if role == "busy":
+                print(f"  .. {esp} is busy (in use, normally by the daemon); not probed")
+            elif role != "espsdr":
+                problems.append(f"{esp} is not answering as ESP-SDR (flash it, or check ModemManager)")
+    if "wifi_csi" in daemon and csi.startswith("serial:"):
+        from .apps.wifi_csi import split_serial_spec
+        dev = split_serial_spec(csi[len("serial:"):])[0]
+        if dev not in boards:
+            problems.append(f"Wi-Fi sensing board {dev} not present")
+    if sys.platform.startswith("linux") and shutil.which("systemctl"):
+        for unit in {s.get("resident") for s in cfg["radios"].values()} - {None}:
+            r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True)
+            if r.stdout.strip() != "active":
+                problems.append(f"resident {unit} is {r.stdout.strip() or 'missing'}")
+    print("\nhardware: " + ("all good" if not problems else ""))
+    for p_ in problems:
+        print(f"  !! {p_}")
+    return 1 if problems else 0
 
 
 # ---------------------------------------------------------------- parser
@@ -224,7 +318,14 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("daemon", help="run enabled apps on their schedules")
     s.add_argument("--apps", help="comma-separated override of daemon.enabled")
     s.add_argument("--sim", action="store_true"); s.set_defaults(fn=cmd_daemon)
-    s = sub.add_parser("devices", help="list RTL2832U devices"); radio_opts(s); s.set_defaults(fn=cmd_devices)
+    s = sub.add_parser("devices", help="list RTL-SDR dongles and ESP32 boards"); radio_opts(s)
+    s.add_argument("--probe", action="store_true", help="open each ESP32 and identify its firmware")
+    s.set_defaults(fn=cmd_devices)
+    s = sub.add_parser("setup", help="detect hardware and write a matching config")
+    s.add_argument("--write", metavar="PATH", help="write the config here")
+    s.add_argument("--force", action="store_true", help="overwrite an existing config (keeps .bak)")
+    s.add_argument("--station", metavar="LAT,LON", help="station location, e.g. 45.52,-122.68")
+    s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("info", help="open a radio and show its state"); radio_opts(s); s.set_defaults(fn=cmd_info)
     s = sub.add_parser("streamcheck", help="verify gapless USB streaming (counter test mode)")
     radio_opts(s); s.add_argument("--seconds", type=float, default=5)
@@ -244,7 +345,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("events", help="show recent events")
     s.add_argument("--app"); s.add_argument("--kind"); s.add_argument("--hours", type=float, default=24)
     s.add_argument("--limit", type=int, default=50); s.set_defaults(fn=cmd_events)
-    s = sub.add_parser("doctor", help="check optional dependencies"); s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("doctor", help="check dependencies (and --hardware: devices, firmware, services)")
+    s.add_argument("--hardware", action="store_true"); s.set_defaults(fn=cmd_doctor)
     return p
 
 
@@ -258,8 +360,8 @@ def main(argv=None):
     cfg = Config.load(args.config)
     if os.environ.get("SIGNALKIT_SIM") == "1":
         cfg.data["arbiter"]["manage_residents"] = False
-    args.fn(args, cfg)
+    return args.fn(args, cfg) or 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

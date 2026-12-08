@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,12 +23,30 @@ DEFAULTS = {
     # ESP32 running ESP-SDR firmware (raw 2.4/5 GHz bursts) for wifi_weather, appliance_radar,
     # tx_fingerprint. A second ESP32 can run esp-csi for wifi_csi at the same time.
     "espsdr": {"port": "/dev/ttyACM0", "baud": 2_000_000},
-    "arbiter": {"borrow_order": ["B", "A"], "manage_residents": True, "lease_timeout_s": 600},
+    # residents: "auto" = systemd on Linux, launchd on macOS; or "systemd", "launchd", "none"
+    "arbiter": {"borrow_order": ["B", "A"], "manage_residents": True, "lease_timeout_s": 600,
+                "residents": "auto"},
     "daemon": {"enabled": ["feeds", "basics", "adsb_weather"]},
     "apps": {},
 }
 
 SEARCH = ["./signalkit.toml", "~/.config/signalkit/config.toml", "/etc/signalkit.toml"]
+
+RADIO_DEFAULTS = {"serial": None, "resident": None, "ppm": 0, "antenna": "vhf"}
+
+if sys.platform == "darwin":                    # Homebrew rtl_433 under launchd, per-user paths
+    DEFAULTS["apps"] = {"feeds": {"sensor_log": "~/Library/Logs/signalkit/rtl433.jsonl"}}
+
+
+def _apply_user(user: dict) -> dict:
+    """Merge a user config over DEFAULTS. [radios] is *replaced*, not merged: a one-dongle
+    setup must not inherit a phantom radio B from the defaults."""
+    data = _merge(DEFAULTS, {k: v for k, v in user.items() if k != "radios"})
+    if "radios" in user:
+        data["radios"] = {role: _merge(RADIO_DEFAULTS, spec) for role, spec in user["radios"].items()}
+        order = [r for r in data["arbiter"].get("borrow_order", []) if r in data["radios"]]
+        data["arbiter"]["borrow_order"] = order or sorted(data["radios"])
+    return data
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -49,7 +68,7 @@ class Config:
             if c and Path(c).expanduser().is_file():
                 p = Path(c).expanduser()
                 with open(p, "rb") as f:
-                    return cls(_merge(DEFAULTS, tomllib.load(f)), p)
+                    return cls(_apply_user(tomllib.load(f)), p)
         return cls()
 
     def __getitem__(self, key):
@@ -68,6 +87,10 @@ class Config:
     @property
     def station(self) -> dict:
         return self.data["station"]
+
+    @classmethod
+    def from_dict(cls, user: dict) -> "Config":
+        return cls(_apply_user(user))
 
     def app_config(self, name: str, defaults: dict) -> dict:
         return _merge(defaults, self.data.get("apps", {}).get(name, {}))

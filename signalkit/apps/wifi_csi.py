@@ -8,7 +8,7 @@ breathing moves the chest enough to modulate a few subcarriers by a fraction of 
 
 Input: lines from Espressif's esp-csi firmware (`CSI_DATA,...,"[i0,r0,i1,r1,...]"`) over USB
 serial, a TCP socket, or a log file. Source string:
-    serial:/dev/ttyACM0:921600     needs pyserial (pip install 'signal-kit[csi]')
+    serial:/dev/ttyACM0:921600     needs pyserial (pip install pyserial)
     tcp:192.168.1.50:5000
     file:/path/to/csi.log          replay (tests, or a capture from another machine)
 
@@ -170,6 +170,16 @@ def classify(state: dict, floor: float, k_presence: float = 3.0, min_quality: fl
     return {"activity": activity, "walking_share": round(walking_share, 2), "breathing_bpm": breathing}
 
 
+def split_serial_spec(rest: str, default_baud: int = 921600) -> tuple[str, int]:
+    """'/dev/ttyACM0:921600' -> (dev, 921600). Stable Linux names contain colons (Espressif's
+    USB serial number is the MAC: .../usb-Espressif_USB_JTAG_serial_debug_unit_AA:BB:...-if00),
+    so only a trailing all-digits field counts as the baud rate."""
+    dev, _, baud = rest.rpartition(":")
+    if dev and baud.isdigit():
+        return dev, int(baud)
+    return rest, default_baud
+
+
 def open_source(spec: str, ctx) -> Iterator[str]:
     kind, _, rest = spec.partition(":")
     if kind == "file":
@@ -198,11 +208,9 @@ def open_source(spec: str, ctx) -> Iterator[str]:
         try:
             import serial  # type: ignore
         except ImportError as ex:
-            raise RuntimeError("serial source needs pyserial: pip install 'signal-kit[csi]'") from ex
-        dev, _, baud = rest.rpartition(":")
-        if not dev:
-            dev, baud = rest, "921600"
-        with serial.Serial(dev, int(baud), timeout=1) as ser:
+            raise RuntimeError("serial source needs pyserial: pip install pyserial") from ex
+        dev, baud = split_serial_spec(rest)
+        with serial.Serial(dev, int(baud), timeout=1, exclusive=True) as ser:
             while ctx.running():
                 ln = ser.readline()
                 if ln:

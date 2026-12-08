@@ -188,8 +188,10 @@ def open_esp_port(device: str, baud: int = 2_000_000, timeout_s: float = 2.0):
     try:
         import serial  # type: ignore
     except ImportError as ex:
-        raise RuntimeError("ESP-SDR boards need pyserial: pip install 'signal-kit[csi]'") from ex
-    return serial.Serial(device, baud, timeout=timeout_s)
+        raise RuntimeError("ESP-SDR boards need pyserial: pip install pyserial") from ex
+    # exclusive: a second opener (a probe, a monitor) gets a clean "busy" instead of
+    # silently stealing half the bytes of a capture.
+    return serial.Serial(device, baud, timeout=timeout_s, exclusive=True)
 
 
 # ------------------------------------------------------------------------------- simulator

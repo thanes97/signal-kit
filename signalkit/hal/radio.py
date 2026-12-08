@@ -24,6 +24,23 @@ DEFAULT_RATE = 2_048_000
 DEFAULT_CHUNK = 16 * 32 * 512          # 256 KiB, librtlsdr's default buffer
 
 
+KNOWN_DONGLES = [
+    # (manufacturer contains, product contains) -> capabilities
+    (("rtl-sdr blog", ""), {"model": "RTL-SDR Blog V3/V4", "bias_tee": True, "tcxo_ppm": 1.0}),
+    (("nooelec", "smart"), {"model": "Nooelec NESDR SMArt", "bias_tee": False, "tcxo_ppm": 0.5}),
+    (("nooelec", ""), {"model": "Nooelec NESDR", "bias_tee": False, "tcxo_ppm": None}),
+]
+
+
+def dongle_capabilities(strings: dict) -> dict:
+    m = (strings.get("manufacturer") or "").lower()
+    p = (strings.get("product") or "").lower()
+    for (mk, pk), caps in KNOWN_DONGLES:
+        if mk in m and pk in p:
+            return dict(caps)
+    return {"model": strings.get("product") or "unknown RTL2832U", "bias_tee": None, "tcxo_ppm": None}
+
+
 class Radio:
     def __init__(self, transport: Transport, ppm: float = 0.0):
         self.t = transport
@@ -189,8 +206,23 @@ class Radio:
                 "ok": jumps == 0, "throughput_mbps": round(8 * got / max(elapsed, 1e-9) / 1e6, 1)}
 
     # ---------------------------------------------------------------- hardware features
+    def identify(self) -> dict:
+        """Who made this dongle and what it can do, from its EEPROM strings (read once)."""
+        if getattr(self, "_identity", None) is None:
+            try:
+                strings = self.rtl.usb_strings()
+            except Exception:
+                strings = {}
+            self._identity = {**strings, **dongle_capabilities(strings)}
+        return self._identity
+
     def set_bias_tee(self, on: bool) -> None:
-        """4.5 V on the antenna port (powers active antennas/LNAs). Off unless you need it."""
+        """4.5 V on the antenna port (powers active antennas/LNAs). Off unless you need it.
+        Refused on dongles known to have no bias tee (Nooelec SMArt v5): GPIO0 might be wired
+        to something else there."""
+        if on and self.identify().get("bias_tee") is False:
+            raise RuntimeError(f"{self.identify().get('model', 'this dongle')} has no bias tee; "
+                               "power the antenna/LNA separately")
         self.rtl.set_bias_tee(on)
         self.bias_tee = on
 

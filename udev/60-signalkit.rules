@@ -1,0 +1,13 @@
+# Signal Kit: USB access for RTL-SDR dongles and Espressif ESP32 boards.
+# uaccess gives the logged-in desktop user access at once (no re-login); the groups cover
+# headless boxes and services.
+
+# RTL2832U dongles (Nooelec NESDR SMArt v5, RTL-SDR Blog, generic)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2838", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0bda", ATTRS{idProduct}=="2832", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+
+# Espressif USB Serial/JTAG (XIAO ESP32-C5 and friends): serial access, and tell ModemManager
+# to leave them alone. ModemManager probes new serial ports with AT commands, which can reset
+# an ESP32 mid-capture or garble the ESP-SDR protocol.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ENV{ID_MM_DEVICE_IGNORE}="1", MODE="0660", GROUP="dialout", TAG+="uaccess"

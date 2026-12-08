@@ -45,6 +45,9 @@ class Feeds(App):
     def run(self, ctx):
         t = threading.Thread(target=self._sensors, args=(ctx,), daemon=True)
         t.start()
+        if not ctx.config["aircraft_url"]:                # no readsb on this station
+            t.join()
+            return
         while ctx.running():
             try:
                 with urllib.request.urlopen(ctx.config["aircraft_url"], timeout=5) as r:

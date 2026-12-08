@@ -51,7 +51,8 @@ class Arbiter:
     @classmethod
     def from_config(cls, cfg) -> "Arbiter":
         a = cfg["arbiter"]
-        return cls(cfg["radios"], a["borrow_order"], a["manage_residents"])
+        return cls(cfg["radios"], a["borrow_order"], a["manage_residents"],
+                   systemctl=resident_backend(a.get("residents", "auto")))
 
     def status(self) -> dict:
         return {r: (vars(self._leases[r]) if r in self._leases else None) for r in self.radios}
@@ -98,6 +99,29 @@ class Arbiter:
                 log.info("resuming %s", resident)
                 self._systemctl("start", resident)
             self._locks[role].release()
+
+
+def _launchctl(action: str, unit: str) -> None:
+    """macOS: residents are per-user LaunchAgents named net.signalkit.<unit> (setup.sh writes
+    them). bootout stops one for good (KeepAlive would restart a plain kill); bootstrap
+    brings it back."""
+    import os
+    label = unit if "." in unit else f"net.signalkit.{unit}"
+    plist = os.path.expanduser(f"~/Library/LaunchAgents/{label}.plist")
+    domain = f"gui/{os.getuid()}"
+    args = ["launchctl", "bootout", f"{domain}/{label}"] if action == "stop" else \
+           ["launchctl", "bootstrap", domain, plist]
+    try:
+        subprocess.run(args, check=False, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        log.warning("launchctl not found; cannot %s %s", action, unit)
+
+
+def resident_backend(name: str = "auto"):
+    import sys
+    if name == "auto":
+        name = "launchd" if sys.platform == "darwin" else "systemd"
+    return {"systemd": _systemctl, "launchd": _launchctl}.get(name, lambda a, u: None)
 
 
 def _systemctl(action: str, unit: str) -> None:

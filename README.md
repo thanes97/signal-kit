@@ -1,6 +1,6 @@
 # Signal Kit 📡
 
-**Two radios, one agent.** Two RTL-SDR Blog V3 dongles turn an always-on Linux box into a listening post: every aircraft overhead, the neighborhood's sensor chatter, weather alerts, meteors, satellites, and your own experiments on the raw signal. Add an HF loop and the ionosphere joins in (solar flares, world beacons, an atomic clock); add a $10 ESP32 and Wi-Fi itself becomes a room sensor, or a raw 2.4/5 GHz receiver. Everything only receives.
+**Radios in, one agent out.** One RTL-SDR dongle plus two $10 ESP32-C5 boards (the "stoke build"), or the classic pair of RTL-SDR dongles, turn an always-on Linux box into a listening post: every aircraft overhead, the neighborhood's sensor chatter, weather alerts, meteors, satellites, and your own experiments on the raw signal. Add an HF loop and the ionosphere joins in (solar flares, world beacons, an atomic clock); add a $10 ESP32 and Wi-Fi itself becomes a room sensor, or a raw 2.4/5 GHz receiver. Everything only receives.
 
 Signal Kit is three things in one package:
 
@@ -24,7 +24,21 @@ Signal Kit is three things in one package:
    resident: readsb (1090 MHz)                      resident: rtl_433 (433 MHz)
 ```
 
-## Quick start
+## Quick start: the stoke build (1 dongle + 2 XIAO ESP32-C5)
+
+Nooelec NESDR SMArt v5 + two Seeed XIAO ESP32-C5 on a Linux box (a VM with USB pass-through works). Full walkthrough with pictures-in-words: [docs/STOKE_SETUP.md](docs/STOKE_SETUP.md).
+
+```bash
+git clone <this repo> signal-kit && cd signal-kit
+sudo ./setup.sh              # packages, udev, venv, detects everything, writes /etc/signalkit.toml
+sudo ./setup.sh flash-sdr    # board 1 -> ESP-SDR (raw 2.4/5 GHz I/Q), via the browser flasher
+sudo ./setup.sh flash-csi    # board 2 -> Wi-Fi sensing; asks for your Wi-Fi locally, builds in Docker
+signalkit doctor --hardware
+```
+
+What runs: `rtl_433` lives on the dongle (433 MHz sensors) and lends it out for scans; the ESP-SDR board is time-shared by `appliance_radar`, `tx_fingerprint` and `wifi_weather`; the esp-csi board feeds `wifi_csi` (presence, walking, breathing); `rf_nervous_system` fuses it all. The HF apps work too once a loop antenna is on the dongle.
+
+## Quick start: two dongles (classic)
 
 1. **Label the radios** (one plugged in at a time), then replug both:
    ```bash
@@ -35,20 +49,20 @@ Signal Kit is three things in one package:
 2. **Antennas:** both vertical, high, near a window. Dipole arms about **6.9 cm** each for A, **17.3 cm** each for B.
 3. **Install** (Debian, Ubuntu, Raspberry Pi OS):
    ```bash
-   git clone <this repo> signal-kit && cd signal-kit && sudo ./install.sh
+   git clone <this repo> signal-kit && cd signal-kit && sudo ./setup.sh --adsb
    ```
 4. **Set your location** in `/etc/signalkit.toml` (`[station] lat/lon`), then `sudo systemctl restart signalkit`.
 5. Open `http://<host>/tar1090` for the live plane map, and run `signalkit doctor` and `signalkit events --hours 1`.
 
-Add `--extras` to the installer for redsea, multimon-ng, skyfield and faster-whisper.
+Extras (redsea, multimon-ng, skyfield, faster-whisper): `sudo /opt/signalkit/venv/bin/pip install '.[all]'` and `sudo apt install multimon-ng`.
 
 ### Optional add-ons
 
 | Add | Unlocks | Notes |
 | --- | --- | --- |
 | **HF active loop** (MLA-30+ class, 0.5–30 MHz) on radio B's SMA port | the 🌐 HF apps below | Direct sampling (Q branch) covers ~0.5–28.8 MHz; set `antenna = "hf"` (or `"both"` with an HF/VHF diplexer, so `rtl_433` keeps its dipole). The loop's own USB power injector feeds it; leave the bias tee off. |
-| **ESP32 board running ESP-SDR** (ESP32-C5: 2.4 + 5 GHz) on USB | 🛰️ raw-GHz apps below | Flash from Chrome at espargos.net/espsdr/app/flash.html; set `[espsdr] port`. |
-| **ESP32 board** (ESP32-S3 for 2.4 GHz; ESP32-C5 for 2.4 + 5 GHz) on USB | 📶 `wifi_csi` | Flash Espressif's esp-csi receiver firmware; see [docs/HF_AND_WIFI.md](docs/HF_AND_WIFI.md). Two boards (one transmitting, one receiving) give a steadier link than your router's traffic. |
+| **ESP32 board running ESP-SDR** (ESP32-C5: 2.4 + 5 GHz) on USB | 🛰️ raw-GHz apps below | `sudo ./setup.sh flash-sdr` (browser flasher), then `sudo ./setup.sh detect`. |
+| **ESP32 board running esp-csi** (ESP32-C5 for 2.4 + 5 GHz; S3/C6 for 2.4 GHz) on USB | 📶 `wifi_csi` | `sudo ./setup.sh flash-csi` builds and flashes it for a C5; other chips: [docs/HF_AND_WIFI.md](docs/HF_AND_WIFI.md). |
 | **WSJT-X** (`apt install wsjtx`) | `ft8_map` decoding | Provides `jt9` and `wsprd`. |
 
 After the loop is up, run `signalkit run wwv_clock` once: it measures each dongle's crystal error against WWV's atomic carrier and every later app uses it.
@@ -222,7 +236,7 @@ See [docs/WRITING_APPS.md](docs/WRITING_APPS.md) for `Needs`, schedules, the con
 
 ## Status: read this
 
-- **Tested against a simulator, not yet on hardware.** 105 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, breathing at 15/min recovered from synthetic CSI, the ESP-SDR protocol including CRC recovery, synthetic Bluetooth devices told apart by their transients while a stranger is rejected, a simulated microwave oven detected, and arrival episodes fused from fingerprint + door + motion events). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
+- **Tested against a simulator, not yet on hardware.** 116 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, breathing at 15/min recovered from synthetic CSI, the ESP-SDR protocol including CRC recovery, firmware probing of ESP32 boards, the generated single-dongle config, synthetic Bluetooth devices told apart by their transients while a stranger is rejected, a simulated microwave oven detected, and arrival episodes fused from fingerprint + door + motion events). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
 - **External decoders' flags vary by version.** `acars`, `balloons`, `meteor_m` and `gps` (GNSS-SDR) take command templates from the config for that reason.
 - **`phone_audit`, `detect` and `motion` measure energy only.** They never decode anyone's traffic.
 - **ESP-SDR is new (Oct 2026) and partly AI-written by its authors;** the protocol here follows its docs/protocol.md. `tx_fingerprint` is research-grade: expect it to work for a handful of your own devices nearby, and re-enroll if matching drifts.
@@ -236,6 +250,9 @@ See [docs/WRITING_APPS.md](docs/WRITING_APPS.md) for `Needs`, schedules, the con
 - **Only one radio listed:** the serials clash; relabel one at a time.
 - **No planes:** antenna vertical, short arms, at a window. Give it a few minutes.
 - **An app crashed:** `signalkit events --kind error` shows the traceback.
+- **ESP32 board resets or vanishes:** ModemManager (setup.sh installs a rule that excludes Espressif boards; replug once), a charge-only USB-C cable, or a weak hub: ESP-SDR's radio start pulls a current spike, so give the board a powered port.
+- **2.4 GHz apps see a noise floor that moves when the disk is busy:** USB 3 ports, cables and hubs radiate broadband noise at 2.4–2.5 GHz. Keep the XIAO boards and their antennas a metre or more from USB 3 gear (a USB 2 port or a long cable is the easy fix).
+- **`wifi_csi` silent after flash-csi:** wrong Wi-Fi password or out of range; re-run `sudo ./setup.sh flash-csi`.
 
 ## The legal line
 

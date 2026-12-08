@@ -149,8 +149,18 @@ class App:
 
 
 def effective_schedule(app_cls: type["App"], cfg: dict) -> Schedule:
-    """The app's schedule, unless its config says `continuous = true` (e.g. on a dedicated dongle)."""
-    return Continuous() if cfg.get("continuous") else app_cls.schedule
+    """The app's schedule, unless its config overrides it:
+        continuous = true                      run all the time (e.g. on a dedicated dongle)
+        every_minutes = N, duration_s = D      time-slice: run D seconds every N minutes
+        on_demand = true                       never scheduled; `signalkit run` / the agent only
+    Time-slicing is how one radio or one ESP32 is shared between several apps."""
+    if cfg.get("on_demand"):
+        return OnDemand()
+    if cfg.get("continuous"):
+        return Continuous()
+    if cfg.get("every_minutes"):
+        return Every(float(cfg["every_minutes"]), cfg.get("duration_s"))
+    return app_cls.schedule
 
 
 # ---------------------------------------------------------------- registry
