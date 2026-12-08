@@ -20,7 +20,7 @@ log = logging.getLogger("signalkit.runner")
 RadioFactory = Callable[[str | None, int], "object"]
 
 
-def default_radio_factory(serial: str | None, ppm: int):
+def default_radio_factory(serial: str | None, ppm: float):
     from ..hal import Radio
     return Radio.open(serial=serial, ppm=ppm)
 
@@ -41,6 +41,21 @@ def _prepare_radio(radio, app: App, cfg: dict) -> None:
         radio.set_bias_tee(True)
 
 
+def calibrated_ppm(store: Store, serial: str | None, config: Config) -> float | None:
+    """Latest wwv_clock crystal calibration for this dongle, if recent enough."""
+    cal = config.data.get("calibration", {})
+    if not cal.get("auto_ppm", True) or not serial:
+        return None
+    max_age = float(cal.get("max_age_days", 60)) * 86400
+    for ev in store.events("wwv_clock", "calibration", limit=50):
+        d = ev["data"]
+        if d.get("serial") == serial and d.get("ppm") is not None:
+            if time.time() - float(ev.get("ts", time.time())) <= max_age:
+                return float(d["ppm"])
+            return None
+    return None
+
+
 def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter | None = None,
             args: dict | None = None, end_time: float | None = None,
             stop: threading.Event | None = None,
@@ -58,12 +73,16 @@ def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter |
         return
     arbiter = arbiter or Arbiter.from_config(config)
     timeout = config["arbiter"]["lease_timeout_s"]
-    with arbiter.lease(want, app.name, timeout_s=timeout) as lease:
+    with arbiter.lease(want, app.name, timeout_s=timeout, band=app.needs.band) as lease:
         ctx.radio_role, ctx.radio_serial = lease.role, lease.serial
+        ctx.antenna = lease.antenna
         if app.needs.external:
             app.run(ctx)
             return
-        radio = radio_factory(lease.serial, lease.ppm)
+        ppm = lease.ppm
+        if not ppm:
+            ppm = calibrated_ppm(store, lease.serial, config) or 0.0
+        radio = radio_factory(lease.serial, ppm)
         try:
             _prepare_radio(radio, app, {**ctx.config, **ctx.args})
             ctx.radio = radio

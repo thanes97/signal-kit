@@ -33,6 +33,10 @@ class PagerQuiet(App):
 | `freq_hz`, `rate_hz`, `gain_db` | Applied before `run()`. Config keys with the same names override them. `gain_db=None` means tuner AGC |
 | `bias_tee` | Turn on 4.5 V for an active antenna or LNA (switched off on close) |
 | `direct_sampling` | `2` for the V3's HF input (Q branch), `1` for the I branch |
+| `band` | `"hf"` or `"vhf"`: with `radio="any"`, radios whose configured `antenna` covers the band are tried first (`ctx.antenna` tells you what you got) |
+
+The runner also opens each radio with its crystal correction: the `ppm` in `[radios]`, or, when
+that is 0, the latest `wwv_clock` calibration for that serial. Read it as `ctx.radio.ppm`.
 
 ### Schedules
 

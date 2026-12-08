@@ -1,12 +1,12 @@
 # Signal Kit 📡
 
-**Two radios, one agent.** Two RTL-SDR Blog V3 dongles turn an always-on Linux box into a listening post: every aircraft overhead, the neighborhood's sensor chatter, weather alerts, meteors, satellites, and your own experiments on the raw signal. Everything only receives.
+**Two radios, one agent.** Two RTL-SDR Blog V3 dongles turn an always-on Linux box into a listening post: every aircraft overhead, the neighborhood's sensor chatter, weather alerts, meteors, satellites, and your own experiments on the raw signal. Add an HF loop and the ionosphere joins in (solar flares, world beacons, an atomic clock); add a $10 ESP32 and Wi-Fi itself becomes a room sensor. Everything only receives.
 
 Signal Kit is three things in one package:
 
 - **A register-level driver** for the RTL2832U + R820T2, in Python (`signalkit.ll`)
 - **A high-level `Radio` API** built only on those register calls (`signalkit.hal`)
-- **A plugin framework** with 18 built-in apps, a radio arbiter that shares two dongles between them, and an MCP server so an agent can use all of it (`signalkit.core`, `signalkit.apps`)
+- **A plugin framework** with 26 built-in apps, a radio arbiter that shares two dongles between them, and an MCP server so an agent can use all of it (`signalkit.core`, `signalkit.apps`)
 
 ```
  agent ◄── MCP: planes_overhead · app_events · run_app · sql_query ...
@@ -41,6 +41,16 @@ Signal Kit is three things in one package:
 
 Add `--extras` to the installer for redsea, multimon-ng, skyfield and faster-whisper.
 
+### Optional add-ons
+
+| Add | Unlocks | Notes |
+| --- | --- | --- |
+| **HF active loop** (MLA-30+ class, 0.5–30 MHz) on radio B's SMA port | the 🌐 HF apps below | Direct sampling (Q branch) covers ~0.5–28.8 MHz; set `antenna = "hf"` (or `"both"` with an HF/VHF diplexer, so `rtl_433` keeps its dipole). The loop's own USB power injector feeds it; leave the bias tee off. |
+| **ESP32 board** (ESP32-S3 for 2.4 GHz; ESP32-C5 for 2.4 + 5 GHz) on USB | 📶 `wifi_csi` | Flash Espressif's esp-csi receiver firmware; see [docs/HF_AND_WIFI.md](docs/HF_AND_WIFI.md). Two boards (one transmitting, one receiving) give a steadier link than your router's traffic. |
+| **WSJT-X** (`apt install wsjtx`) | `ft8_map` decoding | Provides `jt9` and `wsprd`. |
+
+After the loop is up, run `signalkit run wwv_clock` once: it measures each dongle's crystal error against WWV's atomic carrier and every later app uses it.
+
 ## The apps
 
 The ranked list of ideas, implemented. 🟢 weekend · 🟡 project · 🔴 research. *radio* = which dongle it borrows (`-` = none, reads the database).
@@ -66,6 +76,24 @@ The ranked list of ideas, implemented. 🟢 weekend · 🟡 project · 🔴 rese
 | 21 | `basics` | 🟢 | - | every 30 s | Helicopter alerts, low planes, daily digest | — |
 | — | `feeds` | 🟢 | - | continuous | Copies readsb aircraft and rtl_433 sensor events into `signals.db` | — |
 
+**🌐 HF (needs the loop).** All use direct sampling and log CSVs under the data folder.
+
+| App | Effort | Runs | What it does | Extra software |
+|-----|--------|------|--------------|----------------|
+| `wwv_clock` | 🟡 | on demand | Crystal calibration against WWV's atomic carrier (~0.1 ppm, saved and auto-applied per dongle) and a native decoder for WWV's 100 Hz BCD time code; host-clock sanity check | — |
+| `flare_watch` | 🔴 | daylight | Solar-flare detector: carrier strength of WWV/CHU (and broadcasters) every 30 s; sudden multi-frequency fadeouts become `fadeout` events, cross-checked against NOAA GOES X-ray flux; GOES M/X flares logged with "did we see it" | — |
+| `propagation` | 🟡 | hourly | Which WWV/CHU frequencies are audible (MUF proxy) and which of the 18 NCDXF/IARU beacons you hear, with bearing and distance: the open paths around the world right now | — |
+| `ft8_map` | 🟡 | hourly | Records FT8 (or WSPR) slots with a native SSB demodulator, decodes with WSJT-X, logs every station with grid, km and bearing; `record` events for new farthest contacts per band | wsjtx (jt9, wsprd) |
+| `am_dx` | 🟡 | hourly | The whole AM band in one capture: every carrier per channel to 0.1 Hz. Night brings co-channel skywave stations, each with its own frequency fingerprint | — |
+| `sferics` | 🟡 | on demand | Lightning crashes and power-line arcing from broadband impulses; `storm` events, mains-periodicity test separates arcing from lightning | — |
+| `wefax` | 🟡 | on demand | HF weather-fax charts: start/stop tones, FM discriminator, slant measured from the phasing pulse and corrected, PNG out. US stations may end soon (NWS proposal, 2026) | — |
+
+**📶 Wi-Fi sensing (needs an ESP32, no radio).**
+
+| App | Effort | Runs | What it does | Extra software |
+|-----|--------|------|--------------|----------------|
+| `wifi_csi` | 🔴 | continuous | Channel state information from an ESP32: presence, walking vs still, breathing rate (DWT bands 0.08–0.6 Hz vs 0.6–2.5 Hz) when someone is still, and `environment_change` when a door opens or furniture moves | pyserial (`pip install 'signal-kit[csi]'`) |
+
 \* Set `continuous = true` in an app's config section to run it around the clock, ideally on a dedicated third dongle (`[radios.C]` + `radio = "C"`).
 
 Research-grade ideas not built in (yet): seeing your own monitor via TempestSDR, passive radar (needs a shared-clock mod), transient-level radio fingerprinting, and hydrogen-line astronomy (needs a horn and an LNA). Each would be one more app module.
@@ -84,6 +112,10 @@ signalkit sweep 88M 108M --serial 00000433       # quick spectrum survey
 signalkit streamcheck --rate 2.4M                # is the USB path gapless at this rate?
 signalkit run grid_meter --arg minutes=5         # grid frequency, live
 signalkit run motion --arg calibrate=true        # leave the room for the first minute
+signalkit run wwv_clock                          # calibrate the crystal on WWV (HF loop)
+signalkit run propagation --arg 'ibp_bands_hz=[14.1e6,18.11e6,21.15e6]'
+signalkit run ft8_map --arg bands='["20m"]' --arg slots_per_band=8
+signalkit run wefax --arg freq_hz=8682e3 --arg wait_s=1800
 signalkit daemon --apps feeds,basics             # foreground daemon with a subset
 ```
 
@@ -140,13 +172,15 @@ with Radio.open(serial="00000433") as r:
     f, db = r.sweep(400e6, 470e6)                # stitched spectrum
     r.set_direct_sampling(2); r.tune(1.58e6)     # HF via the V3's Q branch
     r.measurement_mode(20.7)                     # freeze tuner + digital AGC for amplitude work
+    r.set_ppm(-1.37)                             # fractional ppm (0.06 ppm steps): register + NCO + PLL
+    r.clip_fraction                              # share of railed ADC bytes in the last read
     r.check_stream(2.0)                          # counter test mode: any USB drops?
     for iq in r.stream(1 << 16): ...             # gapless; r.samples_streamed / r.rate = time
 ```
 
 ### DSP (`signalkit.dsp`)
 
-Numpy only: channelizer, one-FFT multi-channel extractor, decimator, FM/AM demodulation, orthonormal DWT (Haar, db2, db4) with perfect reconstruction, wavelet denoising, scale-energy fingerprints, Morlet CWT scalograms, a SAME encoder/decoder, and a GPS C/A code generator with FFT acquisition.
+Numpy only: channelizer, one-FFT multi-channel extractor, decimator, a streaming shift-filter-decimate stage that keeps exact sample time, streaming SSB, precise tone and Welch carrier finders, Maidenhead grids, solar elevation, a dependency-free PNG writer, FM/AM demodulation, orthonormal DWT (Haar, db2, db4) with perfect reconstruction, wavelet denoising, scale-energy fingerprints, Morlet CWT scalograms, a SAME encoder/decoder, and a GPS C/A code generator with FFT acquisition.
 
 ### Write your own app
 
@@ -172,9 +206,11 @@ See [docs/WRITING_APPS.md](docs/WRITING_APPS.md) for `Needs`, schedules, the con
 
 ## Status: read this
 
-- **Tested against a simulator, not yet on hardware.** 68 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, and walking-then-door patterns in simulated FM multipath). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
+- **Tested against a simulator, not yet on hardware.** 92 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, and breathing at 15/min recovered from synthetic CSI). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
 - **External decoders' flags vary by version.** `acars`, `balloons`, `meteor_m` and `gps` (GNSS-SDR) take command templates from the config for that reason.
 - **`phone_audit`, `detect` and `motion` measure energy only.** They never decode anyone's traffic.
+- **`flare_watch`, `wifi_csi`, `sferics` thresholds are first guesses.** Real fadeouts, real rooms and real storms will need tuning (`drop_db`, `breath_quality`, `k_sigma`).
+- **Crystal correction before v0.4 only adjusted the sample rate,** not the tuned frequency. v0.4 corrects all three (resampler, DDC, tuner PLL) like librtlsdr does.
 - **`motion` and `grid_meter` are research-grade.** How strongly people disturb FM multipath, and how clean the local RF hash is, varies a lot between homes: expect to tune `activity_ratio`, `step_db`, `gain_db` and `hf_hz`.
 
 ## Troubleshooting
@@ -190,4 +226,4 @@ Everything here only receives. In the US, receiving ADS-B, NOAA, airband voice a
 
 ## Credits
 
-The register layer is a Python port of [librtlsdr](https://github.com/osmocom/rtl-sdr)'s RTL2832U and R82xx register sequences, so Signal Kit is GPL-2.0-or-later like librtlsdr. Built to work alongside [rtl_433](https://github.com/merbanan/rtl_433), [readsb](https://github.com/wiedehopf/readsb), [tar1090](https://github.com/wiedehopf/tar1090), [redsea](https://github.com/windytan/redsea), [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), [SatDump](https://github.com/SatDump/SatDump), [GNSS-SDR](https://gnss-sdr.org), and [RTL-SDR Blog](https://www.rtl-sdr.com) hardware.
+The register layer is a Python port of [librtlsdr](https://github.com/osmocom/rtl-sdr)'s RTL2832U and R82xx register sequences, so Signal Kit is GPL-2.0-or-later like librtlsdr. HF timing and beacon data come from NIST (WWV time-code format, SP 250-67), NCDXF (beacon schedule and locations) and NOAA SWPC (GOES X-ray JSON). Built to work alongside [WSJT-X](https://wsjt.sourceforge.io), [Espressif esp-csi](https://github.com/espressif/esp-csi), [rtl_433](https://github.com/merbanan/rtl_433), [readsb](https://github.com/wiedehopf/readsb), [tar1090](https://github.com/wiedehopf/tar1090), [redsea](https://github.com/windytan/redsea), [radiosonde_auto_rx](https://github.com/projecthorus/radiosonde_auto_rx), [SatDump](https://github.com/SatDump/SatDump), [GNSS-SDR](https://gnss-sdr.org), and [RTL-SDR Blog](https://www.rtl-sdr.com) hardware.

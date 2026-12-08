@@ -67,6 +67,7 @@ class RTL2832U:
     def __init__(self, transport: Transport, xtal_hz: int = XTAL_HZ):
         self.t = transport
         self.xtal = xtal_hz
+        self.ppm = 0.0               # crystal correction in effect (fractional ppm allowed)
         self._i2c_depth = 0
 
     # ---------------------------------------------------------------- raw block access
@@ -175,7 +176,7 @@ class RTL2832U:
     # ---------------------------------------------------------------- frequency plan
     def set_if_freq(self, freq_hz: int) -> None:
         """Digital down-converter (DDC) frequency. In direct sampling this IS the tuned frequency."""
-        if_freq = -((int(freq_hz) * TWO_POW_22) // self.xtal)
+        if_freq = -((int(freq_hz) * TWO_POW_22) // self.xtal_corrected)
         self.demod_write(1, 0x19, (if_freq >> 16) & 0x3F)
         self.demod_write(1, 0x1A, (if_freq >> 8) & 0xFF)
         self.demod_write(1, 0x1B, if_freq & 0xFF)
@@ -195,10 +196,24 @@ class RTL2832U:
         self.demod_write(1, 0xA1, ratio & 0xFFFF, 2)
         return real
 
-    def set_ppm(self, ppm: int) -> None:
-        offs = int(-ppm * TWO_POW_24 / 1_000_000)
+    PPM_STEP = 1_000_000 / TWO_POW_24          # 0.0596 ppm per LSB of the correction register
+
+    def set_ppm(self, ppm: float) -> float:
+        """Crystal correction. The 14-bit sample-rate correction register (page 1, 0x3E/0x3F)
+        counts in 1/16.78 ppm steps; librtlsdr only accepts whole ppm, this takes fractions.
+        Also updates `xtal_corrected`, which the DDC/NCO frequency math uses (as librtlsdr's
+        rtlsdr_get_xtal_freq does). Returns the ppm actually programmed."""
+        offs = int(round(-ppm * TWO_POW_24 / 1_000_000))
+        offs = max(-(1 << 13), min((1 << 13) - 1, offs))           # 14-bit signed range
         self.demod_write(1, 0x3F, offs & 0xFF)
         self.demod_write(1, 0x3E, (offs >> 8) & 0x3F)
+        self.ppm = -offs * self.PPM_STEP
+        return self.ppm
+
+    @property
+    def xtal_corrected(self) -> int:
+        """Crystal frequency with the ppm correction applied (librtlsdr's APPLY_PPM_CORR)."""
+        return int(round(self.xtal * (1 + self.ppm / 1e6)))
 
     def set_spectrum_inversion(self, on: bool) -> None:
         self.demod_write(1, 0x15, 0x01 if on else 0x00)

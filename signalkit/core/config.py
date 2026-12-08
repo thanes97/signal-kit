@@ -14,9 +14,11 @@ DEFAULTS = {
     "station": {"lat": None, "lon": None, "alt_m": 0.0, "tz": "UTC"},
     "paths": {"db": "~/signals.db", "data": "~/signalkit-data"},
     "radios": {
-        "A": {"serial": "00001090", "resident": "readsb", "ppm": 0},
-        "B": {"serial": "00000433", "resident": "rtl433", "ppm": 0},
+        "A": {"serial": "00001090", "resident": "readsb", "ppm": 0, "antenna": "vhf"},
+        "B": {"serial": "00000433", "resident": "rtl433", "ppm": 0, "antenna": "vhf"},
     },
+    # auto_ppm: when a radio's ppm is 0, use the latest wwv_clock calibration for its serial
+    "calibration": {"auto_ppm": True, "max_age_days": 60},
     "arbiter": {"borrow_order": ["B", "A"], "manage_residents": True, "lease_timeout_s": 600},
     "daemon": {"enabled": ["feeds", "basics", "adsb_weather"]},
     "apps": {},

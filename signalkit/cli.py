@@ -186,15 +186,20 @@ def cmd_doctor(args, cfg):
               "matplotlib": importlib.util.find_spec("matplotlib") is not None,
               "mcp": importlib.util.find_spec("mcp") is not None,
               "skyfield": importlib.util.find_spec("skyfield") is not None,
-              "faster_whisper": importlib.util.find_spec("faster_whisper") is not None}
+              "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
+              "pyserial (wifi_csi)": importlib.util.find_spec("serial") is not None}
     for prog in ["rtl_433", "readsb", "redsea", "mlat-client", "acarsdec", "dumpvdl2", "satdump",
-                 "gnss-sdr", "systemctl"]:
+                 "gnss-sdr", "jt9", "wsprd", "systemctl"]:
         checks[prog] = shutil.which(prog) is not None
     for k, ok in checks.items():
         print(f"{'ok ' if ok else '-- '} {k}")
     print(f"\nconfig: {cfg.path or '(defaults)'}   db: {cfg.db_path}   apps: {len(load_apps())}")
     if cfg.station.get("lat") is None:
-        print("note: set [station] lat/lon for house_scan, adsb_weather, mlat, gps, meteor_m")
+        print("note: set [station] lat/lon for house_scan, adsb_weather, mlat, gps, meteor_m, "
+              "flare_watch, propagation, ft8_map")
+    for role, spec in cfg["radios"].items():
+        print(f"radio {role}: serial {spec.get('serial')}  antenna {spec.get('antenna', 'vhf')}  "
+              f"ppm {spec.get('ppm', 0)}")
 
 
 # ---------------------------------------------------------------- parser

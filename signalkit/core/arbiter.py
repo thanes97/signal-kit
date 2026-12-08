@@ -4,6 +4,10 @@ Each radio normally runs a *resident* decoder as a systemd unit (readsb on A, rt
 When an app leases a radio, the arbiter stops that unit, hands the USB device over, and starts
 the unit again when the lease ends. Set `arbiter.manage_residents = false` to skip systemctl
 (for example when testing, or when the radios have no residents).
+
+Antennas: each radio may declare `antenna = "vhf" | "hf" | "both"` (both = HF/VHF diplexer).
+An app asking for radio "any" with a band ("hf"/"vhf") is offered matching radios first, then
+the rest (an HF app on a VHF dipole still works, just deafer).
 """
 from __future__ import annotations
 
@@ -21,9 +25,17 @@ log = logging.getLogger("signalkit.arbiter")
 class Lease:
     role: str
     serial: str
-    ppm: int
+    ppm: float
     holder: str
     since: float
+    antenna: str = "vhf"
+
+
+ANTENNA_BANDS = {"vhf": {"vhf"}, "hf": {"hf"}, "both": {"hf", "vhf"}, "wideband": {"hf", "vhf"}}
+
+
+def antenna_covers(antenna: str | None, band: str | None) -> bool:
+    return band is None or band in ANTENNA_BANDS.get(antenna or "vhf", {"vhf"})
 
 
 class Arbiter:
@@ -44,10 +56,18 @@ class Arbiter:
     def status(self) -> dict:
         return {r: (vars(self._leases[r]) if r in self._leases else None) for r in self.radios}
 
+    def candidates(self, want: str, band: str | None = None) -> list[str]:
+        """Roles to try, in order: for "any", radios whose antenna covers `band` come first."""
+        if want != "any":
+            return [want]
+        roles = list(self.order) + [r for r in self.radios if r not in self.order]
+        good = [r for r in roles if antenna_covers(self.radios.get(r, {}).get("antenna"), band)]
+        return good + [r for r in roles if r not in good]
+
     @contextmanager
-    def lease(self, want: str, holder: str, timeout_s: float = 600):
+    def lease(self, want: str, holder: str, timeout_s: float = 600, band: str | None = None):
         """Block until a radio matching `want` ("A", "B" or "any") is free, then hold it."""
-        roles = list(self.order) if want == "any" else [want]
+        roles = self.candidates(want, band)
         unknown = [r for r in roles if r not in self.radios]
         if unknown:
             raise KeyError(f"unknown radio role(s) {unknown}; configure them under [radios]")
@@ -69,7 +89,8 @@ class Arbiter:
                 log.info("pausing %s for %s", resident, holder)
                 self._systemctl("stop", resident)
                 time.sleep(1.0)                       # let the USB device be released
-            self._leases[role] = Lease(role, spec.get("serial"), spec.get("ppm", 0), holder, time.time())
+            self._leases[role] = Lease(role, spec.get("serial"), float(spec.get("ppm", 0) or 0), holder,
+                                       time.time(), spec.get("antenna", "vhf"))
             yield self._leases[role]
         finally:
             self._leases.pop(role, None)

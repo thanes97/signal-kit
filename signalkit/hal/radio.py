@@ -18,19 +18,21 @@ import numpy as np
 
 from ..ll import (GAINS_TENTHS_DB, R820T, RTL2832U, Transport, TracingTransport,
                   open_transport)
+from ..ll.r820t import TUNER_XTAL_HZ
 
 DEFAULT_RATE = 2_048_000
 DEFAULT_CHUNK = 16 * 32 * 512          # 256 KiB, librtlsdr's default buffer
 
 
 class Radio:
-    def __init__(self, transport: Transport, ppm: int = 0):
+    def __init__(self, transport: Transport, ppm: float = 0.0):
         self.t = transport
         self.rtl = RTL2832U(transport)
         self.freq = 0.0
         self.rate = 0.0
         self.gain_db: float | None = None
-        self.ppm = 0
+        self.ppm = 0.0
+        self.clip_fraction = 0.0           # share of ADC bytes at 0 or 255 in the last read
         self.direct_sampling = 0           # 0 off, 1 I-branch, 2 Q-branch (V3 HF input)
         self.bias_tee = False
         self.digital_agc = False
@@ -54,7 +56,7 @@ class Radio:
     # ---------------------------------------------------------------- construction
     @classmethod
     def open(cls, serial: str | None = None, index: int = 0, sim: bool = False,
-             trace: bool = False, ppm: int = 0) -> "Radio":
+             trace: bool = False, ppm: float = 0.0) -> "Radio":
         t = open_transport(serial=serial, index=index, sim=sim)
         if trace:
             t = TracingTransport(t)
@@ -108,11 +110,23 @@ class Radio:
         self.t.notify("rate", rate=real)
         return real
 
-    def set_ppm(self, ppm: int) -> None:
-        self.rtl.set_ppm(ppm)
-        self.ppm = ppm
+    def set_ppm(self, ppm: float) -> float:
+        """Correct the dongle's crystal error, in ppm (fractions allowed; resolution 0.06 ppm).
+
+        Three things move together, as in librtlsdr's rtlsdr_set_freq_correction: the RTL2832U
+        sample-rate correction register, the crystal value the DDC/NCO math uses, and the crystal
+        value the R820T PLL plan uses. The current frequency is then re-tuned. `wwv_clock` measures
+        the error against WWV's atomic carrier and the runner applies it automatically.
+        """
+        real = self.rtl.set_ppm(ppm)
+        self.tuner.xtal = int(round(TUNER_XTAL_HZ * (1 + real / 1e6)))
+        self.ppm = real
+        self.t.notify("ppm", ppm=real)
         if self.freq:
+            if not self.direct_sampling:
+                self.rtl.set_if_freq(self.tuner.int_freq)
             self.tune(self.freq)
+        return real
 
     # ---------------------------------------------------------------- gain
     @staticmethod
@@ -211,9 +225,18 @@ class Radio:
         buf = bytearray()
         while len(buf) < nbytes:
             buf += self.rtl.read_bulk(min(DEFAULT_CHUNK, nbytes - len(buf)))
-        u8 = np.frombuffer(bytes(buf[:2 * n_samples]), dtype=np.uint8).astype(np.float32)
-        u8 = (u8 - 127.5) / 127.5
+        raw = np.frombuffer(bytes(buf[:2 * n_samples]), dtype=np.uint8)
+        self.clip_fraction = self._clip(raw)
+        u8 = (raw.astype(np.float32) - 127.5) / 127.5
         return (u8[0::2] + 1j * u8[1::2]).astype(np.complex64)
+
+    @staticmethod
+    def _clip(raw: np.ndarray) -> float:
+        """ADC overload indicator. In direct sampling there is no RF gain stage to turn down, so a
+        strong AM broadcaster can rail the 8-bit ADC; apps warn when this passes ~1e-3."""
+        if not len(raw):
+            return 0.0
+        return float(np.count_nonzero((raw == 0) | (raw == 255))) / len(raw)
 
     def stream(self, chunk_samples: int = DEFAULT_CHUNK // 2) -> Iterator[np.ndarray]:
         """Endless generator of back-to-back IQ chunks (one buffer reset, then continuous reads).
@@ -227,8 +250,9 @@ class Radio:
         nbytes = 2 * chunk_samples
         nbytes += (-nbytes) % 512
         while True:
-            raw = self.rtl.read_bulk(nbytes)
-            u8 = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 127.5) / 127.5
+            raw = np.frombuffer(self.rtl.read_bulk(nbytes), dtype=np.uint8)
+            self.clip_fraction = self._clip(raw)
+            u8 = (raw.astype(np.float32) - 127.5) / 127.5
             iq = (u8[0::2] + 1j * u8[1::2]).astype(np.complex64)
             self.samples_streamed += len(iq)
             yield iq
@@ -286,7 +310,8 @@ class Radio:
                 "rate_hz": self.rate, "gain_db": self.gain_db, "ppm": self.ppm,
                 "direct_sampling": self.direct_sampling, "bias_tee": self.bias_tee,
                 "digital_agc": self.digital_agc, "gain_stages": self.tuner.gain_stages(),
-                "tuner_if_hz": self.tuner.int_freq, "pll_locked": self.tuner.has_lock,
+                "tuner_if_hz": self.tuner.int_freq, "clip_fraction": self.clip_fraction,
+                "xtal_corrected_hz": self.rtl.xtal_corrected, "pll_locked": self.tuner.has_lock,
                 "filter_cal_code": self.tuner.fil_cal_code}
 
 

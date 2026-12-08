@@ -165,6 +165,7 @@ class SimTransport:
     scene: Scene = field(default_factory=noise_scene)
     tuner_i2c_addr: int = 0x34
     drop_bytes_every: int | None = None      # test mode: lose 300 bytes every N bytes (USB overflow)
+    xtal_ppm_error: float = 0.0              # how fast this simulated crystal runs, in ppm
 
     def __post_init__(self):
         self.blocks: dict[tuple[int, int], int] = {}
@@ -178,6 +179,7 @@ class SimTransport:
         r[4] = _bitrev(0x28)        # VCO fine tune = 2, filter cal code = 8
         self.center_hz = 100e6
         self.rate_hz = 2.048e6
+        self.ppm_corr = 0.0
         self.t = 0.0
         self.writes: list[tuple] = []
         self._counter = 0
@@ -230,7 +232,9 @@ class SimTransport:
                 self._since_drop = 0
             return out.astype(np.uint8).tobytes()
         n = length // 2
-        iq = self.scene(self.center_hz, self.rate_hz, n, self.t)
+        # A crystal running fast by e ppm puts the real LO at f*(1 + e - correction).
+        true_center = self.center_hz * (1 + (self.xtal_ppm_error - self.ppm_corr) / 1e6)
+        iq = self.scene(true_center, self.rate_hz, n, self.t)
         self.t += n / self.rate_hz
         out = np.empty(2 * n, dtype=np.uint8)
         out[0::2] = np.clip(np.round(iq.real * 127.5 + 127.5), 0, 255)
@@ -242,6 +246,8 @@ class SimTransport:
             self.center_hz = info["freq"]
         elif event == "rate":
             self.rate_hz = info["rate"]
+        elif event == "ppm":
+            self.ppm_corr = info["ppm"]
 
     def close(self):
         pass

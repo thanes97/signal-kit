@@ -14,15 +14,25 @@ data = "/var/lib/signalkit/data"       # WAVs, PNGs, IQ recordings, per app
 
 # Two radios, labelled by EEPROM serial. "resident" is the systemd unit that normally owns the
 # radio; the arbiter pauses it while an app borrows the radio, then starts it again.
+# antenna: "vhf" (the kit dipoles), "hf" (a loop such as the MLA-30+), or "both" (HF and VHF
+# antennas joined by a diplexer). HF apps asking for "any" radio get an HF-capable one first.
+# ppm: leave 0 and run `signalkit run wwv_clock`: the measured crystal error is saved and
+# applied automatically ([calibration] auto_ppm). A non-zero value here always wins.
 [radios.A]
 serial = "00001090"
 resident = "readsb"
+antenna = "vhf"
 [radios.B]
 serial = "00000433"
 resident = "rtl433"
+antenna = "vhf"                # "both" once the loop and a diplexer are on radio B
 # A third dongle dedicated to one app (e.g. same_alerts) needs no resident:
 # [radios.C]
 # serial = "00000162"
+
+[calibration]
+auto_ppm = true                # use the latest wwv_clock calibration for each dongle
+max_age_days = 60
 
 [arbiter]
 borrow_order = ["B", "A"]      # "any" apps take B first, so planes keep flowing
@@ -33,6 +43,10 @@ lease_timeout_s = 600
 # Apps the daemon runs on their own schedules. On-demand apps (am_sing, gps, phone_audit)
 # run from `signalkit run <app>` or the agent's run_app tool.
 enabled = ["feeds", "basics", "adsb_weather", "house_scan", "detect", "same_alerts"]
+
+# HF apps (need an HF antenna on a direct-sampling radio): wwv_clock, flare_watch,
+# propagation, ft8_map, am_dx, sferics, wefax. Wi-Fi sensing: wifi_csi (ESP32, no radio).
+# e.g. enabled = [..., "flare_watch", "propagation", "am_dx", "wifi_csi"]
 
 [mcp]
 allow_radio_runs = false       # let the agent start radio apps through run_app
@@ -66,3 +80,34 @@ step_db = 2.0                  # persistent level shift that counts as a door/st
 # Any app can run around the clock on its own dongle:
 # continuous = true
 # radio = "C"
+
+[apps.wwv_clock]
+freqs_hz = [10e6, 15e6, 5e6, 20e6, 2.5e6]   # probed in turn; the strongest is used
+seconds = 130                  # guarantees one full time-code minute
+apply = true                   # also correct the radio for the rest of this run
+
+[apps.flare_watch]
+targets_hz = [5e6, 7.85e6, 10e6, 15e6]      # add strong shortwave broadcasters you hear
+drop_db = 6.0
+alert_class = "M"              # log GOES flares at or above this class
+
+[apps.propagation]
+ibp_bands_hz = [14.100e6, 21.150e6]          # 3 minutes per band; all five: add 18.11, 24.93, 28.2 MHz
+
+[apps.ft8_map]
+mode = "ft8"                   # or "wspr"
+bands = ["20m", "40m", "30m"]
+slots_per_band = 4
+
+[apps.am_dx]
+spacing_hz = 10e3              # 9e3 with lo_hz = 531e3 outside the Americas
+
+[apps.wefax]
+station = "NMC"
+freq_hz = 8682e3               # assigned frequency; the app tunes 1.9 kHz lower (USB)
+
+[apps.wifi_csi]
+source = "serial:/dev/ttyACM0:921600"    # or "tcp:192.168.1.50:5000", "file:/path/csi.log"
+# mac = "aa:bb:cc:dd:ee:ff"    # only frames from this transmitter (your router, or an ESP32 emitter)
+report_s = 10
+window_s = 60
