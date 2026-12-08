@@ -27,7 +27,7 @@ from signalkit.ll import RTL2832U, SimTransport
 def cfg(tmp_path):
     c = Config()
     c.data["paths"] = {"db": str(tmp_path / "t.db"), "data": str(tmp_path / "data")}
-    c.data["station"].update(lat=45.52, lon=-122.68)
+    c.data["station"].update(lat=51.48, lon=-0.0015)
     c.data["arbiter"]["manage_residents"] = False
     return c
 

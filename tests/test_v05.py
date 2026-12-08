@@ -167,16 +167,16 @@ def test_tx_fingerprint_enroll_then_watch(cfg):
     st = Store(cfg.db_path)
     app = load_apps()["tx_fingerprint"]
     run_app(app, cfg, st, burst_factory=burst_factory(scene(devices=[phone, watch], seed=11)),
-            args={"enroll": "Tom's phone", "seconds": 1e9, "max_captures": 60, "freqs_mhz": [2426]})
+            args={"enroll": "My phone", "seconds": 1e9, "max_captures": 60, "freqs_mhz": [2426]})
     ev = st.events("tx_fingerprint", "enrolled")[0]["data"]
-    assert ev["label"] == "Tom's phone" and ev["packets"] >= 5
+    assert ev["label"] == "My phone" and ev["packets"] >= 5
     saved = json.loads((cfg.data_dir / "tx_fingerprint" / "enrolled.json").read_text())
-    assert list(saved) == ["Tom's phone"]
+    assert list(saved) == ["My phone"]
     run_app(app, cfg, st, burst_factory=burst_factory(scene(devices=[phone, watch], seed=12)),
             args={"window_s": 1e9, "max_captures": 30, "max_windows": 1, "freqs_mhz": [2426]})
-    assert st.events("tx_fingerprint", "arrived")[0]["data"]["label"] == "Tom's phone"
+    assert st.events("tx_fingerprint", "arrived")[0]["data"]["label"] == "My phone"
     w = st.events("tx_fingerprint", "window")[0]["data"]
-    assert w["known"] == ["Tom's phone"] and w["unknown_packets"] > 0
+    assert w["known"] == ["My phone"] and w["unknown_packets"] > 0
     assert w["unknown_transmitters_est"] >= 1
     assert "watch" not in json.dumps(saved)               # strangers are never stored
 
@@ -191,12 +191,12 @@ def test_tx_fingerprint_needs_enrollment(cfg):
 # ---------------------------------------------------------------- rf_nervous_system
 def test_rules_fire_arrival_with_label_and_respect_none():
     t0 = 1_800_000_000.0
-    obs = [Obs(t0, "tx_fingerprint", "arrived", {"label": "Tom's phone"}),
+    obs = [Obs(t0, "tx_fingerprint", "arrived", {"label": "My phone"}),
            Obs(t0 + 40, "rtl_433", "Interlogix-Security", {"model": "Interlogix-Security", "closed": 0}),
            Obs(t0 + 60, "wifi_csi", "presence", {"state": "moving"})]
     eps = evaluate(DEFAULT_RULES, obs, t0 + 100, {})
     arrival = [e for e in eps if e["rule"] == "arrival"][0]
-    assert arrival["narrative"].startswith("Tom's phone arrived")
+    assert arrival["narrative"].startswith("My phone arrived")
     assert {x["app"] for x in arrival["evidence"]} == {"tx_fingerprint", "rtl_433"}
     assert not [e for e in eps if e["rule"] == "someone_home_unrecognised"]    # phone was there
     stranger = [Obs(t0, "rtl_433", "Interlogix-Security", {"closed": 0}),

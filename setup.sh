@@ -82,7 +82,7 @@ write_config() {
   say "Detecting hardware and writing $CONF"
   local station=()
   if ! grep -q '^lat' "$CONF" 2>/dev/null && interactive; then
-    read -rp "    Station location as LAT,LON (e.g. 45.52,-122.68; Enter to skip): " ll
+    read -rp "    Station location as LAT,LON (e.g. 51.48,-0.00; Enter to skip): " ll
     [[ -n "$ll" ]] && station=(--station "$ll")
   fi
   "$SK" setup --write "$CONF" --force "${station[@]}"

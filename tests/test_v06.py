@@ -132,7 +132,7 @@ def stoke_hw():
 
 def test_stoke_plan_is_a_working_config():
     rtl, boards = stoke_hw()
-    plan, notes = plan_config(rtl, boards, 45.52, -122.68, platform="linux")
+    plan, notes = plan_config(rtl, boards, 51.48, -0.0015, platform="linux")
     cfg = Config.from_dict(tomllib.loads(to_toml(plan)))        # through TOML and back
     assert list(cfg["radios"]) == ["A"] and cfg["radios"]["A"]["resident"] == "rtl433"
     assert cfg["radios"]["A"]["serial"] == "38923712"
@@ -153,7 +153,7 @@ def test_stoke_plan_is_a_working_config():
         assert isinstance(effective_schedule(apps[a], cfg.app_config(a, apps[a].defaults)), Every)
     assert cfg.app_config("feeds", apps["feeds"].defaults)["aircraft_url"] == ""
     assert any("no bias tee" in n for n in notes)
-    assert cfg.station["lat"] == 45.52
+    assert cfg.station["lat"] == 51.48
 
 
 def test_plan_flags_blank_boards_and_two_dongles():
@@ -174,15 +174,15 @@ def test_setup_cli_writes_and_preserves(tmp_path, monkeypatch):
     roles = {b.device: b for b in boards}
     monkeypatch.setattr(dev, "probe", lambda b, opener=None: roles[b.device])
     out = tmp_path / "signalkit.toml"
-    assert main(["setup", "--write", str(out), "--station", "45.5,-122.6"]) == 0
+    assert main(["setup", "--write", str(out), "--station", "40.0,-105.3"]) == 0
     first = tomllib.loads(out.read_text())
-    assert first["station"] == {"lat": 45.5, "lon": -122.6}
+    assert first["station"] == {"lat": 40.0, "lon": -105.3}
     assert main(["setup", "--write", str(out)]) == 1           # refuses to clobber
     text = out.read_text().replace('serial = "38923712"', 'serial = "38923712"\nppm = 1.3')
     out.write_text(text)
     assert main(["setup", "--write", str(out), "--force"]) == 0
     again = tomllib.loads(out.read_text())
-    assert again["station"] == {"lat": 45.5, "lon": -122.6}    # location kept
+    assert again["station"] == {"lat": 40.0, "lon": -105.3}    # location kept
     assert again["radios"]["A"]["ppm"] == 1.3                   # measured ppm kept
     assert (tmp_path / "signalkit.toml.bak").exists()
 

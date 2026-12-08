@@ -145,7 +145,7 @@ window_s = 10
 
 [apps.tx_fingerprint]
 # Enroll each of YOUR devices once, held next to the board with Bluetooth on:
-#   signalkit run tx_fingerprint --arg enroll="Tom's phone" --arg seconds=60
+#   signalkit run tx_fingerprint --arg enroll="My phone" --arg seconds=60
 window_s = 60
 absent_s = 900                     # "left" after this long unseen
 

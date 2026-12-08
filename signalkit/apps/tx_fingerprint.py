@@ -13,7 +13,7 @@ advertising packet carry that signature (`dsp.bursts.transient_vector`):
   settle_scales  db4 wavelet energies of the frequency settling
 
 Two modes:
-  enroll   `signalkit run tx_fingerprint --arg enroll="Tom's phone" --arg seconds=60`
+  enroll   `signalkit run tx_fingerprint --arg enroll="My phone" --arg seconds=60`
            Hold the device next to the ESP32 (Bluetooth on). The strongest packets in the window
            belong to it; their median vector and spread are saved under that label.
   watch    the default. Every `window_s`, packets are matched to enrolled devices; `seen` events

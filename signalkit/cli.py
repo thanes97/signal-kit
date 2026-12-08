@@ -350,7 +350,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("setup", help="detect hardware and write a matching config")
     s.add_argument("--write", metavar="PATH", help="write the config here")
     s.add_argument("--force", action="store_true", help="overwrite an existing config (keeps .bak)")
-    s.add_argument("--station", metavar="LAT,LON", help="station location, e.g. 45.52,-122.68")
+    s.add_argument("--station", metavar="LAT,LON", help="station location, e.g. 51.48,-0.00")
     s.set_defaults(fn=cmd_setup)
     s = sub.add_parser("info", help="open a radio and show its state"); radio_opts(s); s.set_defaults(fn=cmd_info)
     s = sub.add_parser("streamcheck", help="verify gapless USB streaming (counter test mode)")

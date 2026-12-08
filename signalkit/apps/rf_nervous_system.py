@@ -4,7 +4,7 @@ Each Signal Kit app sees one slice of the radio world: rtl_433 hears door contac
 stations, wifi_csi feels people move, tx_fingerprint recognises your phone arriving,
 appliance_radar notices the microwave, sferics hears lightning. This app reads all of their
 events (plus raw rtl_433 sensor rows) and fuses them into *episodes*: short, time-stamped stories
-an agent can quote ("18:42: Tom's phone arrived, the garage door sensor fired 20 s later, and
+an agent can quote ("18:42: My phone arrived, the garage door sensor fired 20 s later, and
 motion started in the living room: Tom is home").
 
 Rules are data, so they can live in the config. A rule fires when, inside `window_s`, every
