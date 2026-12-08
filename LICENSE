@@ -11,9 +11,7 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
 General Public License for more details.
 
-The full license text is at https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
-(replace this file with that text before publishing; GitHub's "Add file > Create new file >
-LICENSE > Choose a license template" inserts it).
+The full license text follows.
 
 Why GPL: signalkit/ll/ ports register sequences from librtlsdr (GPL-2.0-or-later), so the
 project keeps librtlsdr's license.
