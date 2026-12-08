@@ -47,6 +47,15 @@ antenna = "vhf"                # "both" once the loop and a diplexer are on radi
 port = "/dev/ttyACM0"
 baud = 2000000
 
+# Any other receiver (v0.7). Apps don't name hardware: the arbiter gives each app the first
+# free device whose capabilities fit (see docs/DEVICES.md). `signalkit devices` lists them.
+# [devices.pluto]
+# driver = "iio"                 # rtl | espsdr | iio
+# uri = "ip:192.168.2.1"         # USB-Ethernet default; a Pluto+ on your LAN: its IP
+# model = "pluto+"               # pluto (325 MHz-3.8 GHz, 1 ch) | pluto+ (70 MHz-6 GHz, 2 coherent ch)
+# stream_rate_hz = 4e6           # measured gapless rate (`signalkit streamcheck --device pluto`)
+# serves = "declared"            # "all" lets apps that don't declare a frequency use it too
+
 [calibration]
 auto_ppm = true                # use the latest wwv_clock calibration for each dongle
 max_age_days = 60

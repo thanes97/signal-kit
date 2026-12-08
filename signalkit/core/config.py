@@ -92,5 +92,28 @@ class Config:
     def from_dict(cls, user: dict) -> "Config":
         return cls(_apply_user(user))
 
+    @property
+    def devices(self) -> dict:
+        """Every receiver, by name, each with a `driver` (rtl, espsdr, iio).
+
+        Three places feed it, newest last (a later name wins):
+          [radios.<role>]   RTL-SDR dongles (driver defaults to rtl; any driver allowed)
+          [espsdr]          the single ESP-SDR board of v0.5/v0.6 configs, named "espsdr"
+          [devices.<name>]  anything: driver = "rtl" | "espsdr" | "iio"
+        """
+        out: dict[str, dict] = {}
+        for role, spec in self.data.get("radios", {}).items():
+            out[role] = {"driver": "rtl", **spec, "name": role}
+        esp = self.data.get("espsdr") or {}
+        if esp.get("port"):
+            out["espsdr"] = {"driver": "espsdr", **esp, "name": "espsdr"}
+        for name, spec in (self.data.get("devices") or {}).items():
+            spec = dict(spec)
+            spec.setdefault("driver", "rtl")
+            if spec["driver"] == "rtl":
+                spec = {**RADIO_DEFAULTS, **spec}
+            out[name] = {**spec, "name": name}
+        return out
+
     def app_config(self, name: str, defaults: dict) -> dict:
         return _merge(defaults, self.data.get("apps", {}).get(name, {}))

@@ -86,7 +86,7 @@ class WifiWeather(App):
     title = "Wi-Fi weather report (raw I/Q airtime)"
     summary = "Airtime, packet mix and burst texture per Wi-Fi channel from ESP32 raw bursts; recommends the quietest channel."
     tier = "project"
-    needs = Needs(radio=None, burst=True)
+    needs = Needs(radio=None, burst=True, freq_range_hz=(2400e6, 2500e6))
     schedule = Every(minutes=30, duration_s=300)
     defaults = {"channels_24": [1, 3, 6, 9, 11], "channels_5": [36, 44, 149, 157], "rate_msps": 20,
                 "snapshots": 40, "thresh_db": 6.0, "gain_index": "mid"}

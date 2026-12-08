@@ -27,6 +27,8 @@ class Context:
     radio_role: str | None = None
     burst: object = None               # hal.BurstRadio for Needs(burst=True) apps
     antenna: str | None = None         # the leased radio's configured antenna (vhf/hf/both)
+    device: str | None = None          # name of the leased device (Config.devices key)
+    caps: object = None                # its hal.Caps: what it can do
     end_time: float | None = None      # epoch seconds when the window closes
     args: dict = field(default_factory=dict)   # CLI/agent overrides for on-demand runs
     log: logging.Logger = None

@@ -67,19 +67,26 @@ class TxFingerprint(App):
     title = "Transmitter fingerprints for your own devices"
     summary = "Learns your enrolled devices' Bluetooth turn-on transients from ESP32 raw I/Q; reports which are present, arrivals and departures."
     tier = "research"
-    needs = Needs(radio=None, burst=True)
+    needs = Needs(radio=None, burst=True, freq_range_hz=(2400e6, 2500e6))
     schedule = Continuous()
     defaults = {"enroll": None, "seconds": 60, "freqs_mhz": list(BLE_ADV_MHZ.values()), "rate_msps": 20,
                 "window_s": 60, "max_dist": 3.0, "absent_s": 900, "strongest_frac": 0.3,
                 "gain_index": "mid", "max_windows": None, "max_captures": None}
 
     # ------------------------------------------------------------ storage
+    @staticmethod
+    def _book_file(ctx) -> str:
+        """Fingerprints include the receiver's own imperfections, so each device keeps its own
+        enrollments (the original ESP-SDR board keeps the v0.5 file name)."""
+        dev = getattr(ctx, "device", None)
+        return "enrolled.json" if dev in (None, "espsdr") else f"enrolled-{dev}.json"
+
     def _book(self, ctx) -> FingerprintBook:
-        p = ctx.path("enrolled.json")
+        p = ctx.path(self._book_file(ctx))
         return FingerprintBook(json.loads(p.read_text()) if p.exists() else {})
 
     def _save(self, ctx, book: FingerprintBook):
-        ctx.path("enrolled.json").write_text(json.dumps(book.entries, indent=1))
+        ctx.path(self._book_file(ctx)).write_text(json.dumps(book.entries, indent=1))
 
     def _collect(self, ctx, seconds: float):
         b = ctx.burst

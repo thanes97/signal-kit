@@ -20,6 +20,7 @@ from pathlib import Path
 
 RTL_IDS = {(0x0BDA, 0x2838), (0x0BDA, 0x2832)}
 ESPRESSIF_VID = 0x303A
+PLUTO_IDS = {(0x0456, 0xB673)}          # ADALM-Pluto firmware (Pluto+ runs the same); 0xB674 is DFU
 
 
 @dataclass
@@ -59,6 +60,27 @@ def list_rtl() -> list[RtlDongle]:
             except Exception:
                 pass                      # needs udev permissions; setup.sh installs them
         out.append(info)
+    return out
+
+
+def list_pluto() -> list[dict]:
+    """Plutos on USB. (A Pluto+ on Ethernet only shows up on the network: add it by hand.)"""
+    try:
+        import usb.core
+    except ImportError:
+        return []
+    out = []
+    for vid, pid in PLUTO_IDS:
+        try:
+            found = list(usb.core.find(find_all=True, idVendor=vid, idProduct=pid) or [])
+        except Exception:                       # no libusb backend, no permissions
+            found = []
+        for d in found:
+            try:
+                serial = d.serial_number
+            except Exception:
+                serial = None
+            out.append({"serial": serial, "bus": getattr(d, "bus", None), "address": getattr(d, "address", None)})
     return out
 
 
@@ -154,7 +176,7 @@ STOKE_DAEMON = ["feeds", "wifi_csi", "rf_nervous_system", "appliance_radar", "wi
 
 
 def plan_config(rtls: list[RtlDongle], boards: list[EspBoard], lat=None, lon=None,
-                platform: str = sys.platform) -> tuple[dict, list[str]]:
+                platform: str = sys.platform, plutos: list[dict] | None = None) -> tuple[dict, list[str]]:
     """Config dict + human notes for whatever was found. One dongle -> rtl_433 resident on A;
     two -> the classic A (readsb) / B (rtl_433) layout. ESP-SDR and esp-csi boards are wired to
     their apps, and apps that share one radio or one ESP32 are time-sliced."""
@@ -204,7 +226,18 @@ def plan_config(rtls: list[RtlDongle], boards: list[EspBoard], lat=None, lon=Non
         notes.append(f"ESP32 at {b.device} has no recognised firmware: flash ESP-SDR from "
                      "https://espargos.net/espsdr/app/flash.html, or run `./setup.sh flash-csi` "
                      "for Wi-Fi sensing.")
-    if sdr or csi or cfg["radios"]:
+    for i, p in enumerate(plutos or []):
+        name = "pluto" if i == 0 else f"pluto{i + 1}"
+        cfg.setdefault("devices", {})[name] = {"driver": "iio", "uri": "ip:192.168.2.1" if i == 0 else "",
+                                               "model": "pluto"}
+        notes.append(f"Pluto on USB (serial {p.get('serial') or '?'}) as device '{name}' at ip:192.168.2.1. "
+                     "Pluto+: set model = \"pluto+\" (adds 70 MHz-6 GHz, 2 coherent channels) and its "
+                     "Ethernet uri; measure gapless rate with `signalkit streamcheck --device pluto`.")
+        if not sdr:
+            enabled += ["appliance_radar", "wifi_weather", "tx_fingerprint"]
+            for a, sl in (("appliance_radar", (10, 240)), ("tx_fingerprint", (10, 240)), ("wifi_weather", (60, 300))):
+                cfg["apps"].setdefault(a, {"every_minutes": sl[0], "duration_s": sl[1]})
+    if sdr or csi or cfg["radios"] or plutos:
         enabled.append("rf_nervous_system")
     if sdr:
         notes.append('Enroll your own devices: signalkit run tx_fingerprint --arg enroll="My phone"')

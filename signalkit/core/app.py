@@ -43,6 +43,13 @@ class Needs:
                `ctx.burst` (a hal.BurstRadio) and no RTL-SDR
     band:      "hf" or "vhf": which antenna the app wants. With radio="any" the arbiter prefers
                radios whose configured `antenna` covers this band (see [radios] in the config).
+
+    Device-agnostic requirements (v0.7). The arbiter offers an app any configured device whose
+    capabilities (`hal.caps_for`) satisfy them, so one app runs on an RTL dongle, a Pluto or an
+    ESP32 without knowing which:
+    freq_range_hz: (lo, hi) the app tunes within, e.g. (2.4e9, 2.5e9). freq_hz alone implies it.
+    channels / coherent: receive channels needed, and whether they must share one LO (phase).
+    min_rate_hz:   the sample rate the app needs (streaming apps: gapless).
     """
     radio: str | None = None
     external: bool = False
@@ -53,6 +60,28 @@ class Needs:
     direct_sampling: int = 0
     band: str | None = None
     burst: bool = False
+    freq_range_hz: tuple[float, float] | None = None
+    channels: int = 1
+    coherent: bool = False
+    min_rate_hz: float | None = None
+
+    @property
+    def kind(self) -> str | None:
+        """What sort of device the app leases: None, "stream", "snapshot" or "external"."""
+        if self.burst:
+            return "snapshot"
+        if not self.radio:
+            return None
+        return "external" if self.external else "stream"
+
+    @property
+    def tunes(self) -> tuple[float, float] | None:
+        """The frequency span the app declares, if any."""
+        if self.freq_range_hz:
+            return tuple(self.freq_range_hz)
+        if self.freq_hz:
+            return (self.freq_hz, self.freq_hz)
+        return None
 
 
 # ---------------------------------------------------------------- schedules

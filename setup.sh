@@ -139,6 +139,12 @@ do_install() {
 
   write_config
 
+  if lsusb -d 0456:b673 >/dev/null 2>&1; then
+    say "ADALM-Pluto found: libiio + pyadi-iio"
+    apt-get install -y -q libiio-utils || note "libiio-utils not packaged here; see https://github.com/analogdevicesinc/libiio"
+    "$VENV/bin/pip" install -q "$REPO[pluto]" || note "pyadi-iio install failed; Pluto apps will say so"
+  fi
+
   local n; n=$(rtl_serials | wc -l)
   if [[ $ADSB == 1 || $n -ge 2 ]]; then
     say "Aircraft: readsb + tar1090"

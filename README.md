@@ -9,7 +9,8 @@ Signal Kit is three things in one package:
 - **A register-level driver** for the RTL2832U + R820T2, in Python (`signalkit.ll`)
 - **A high-level `Radio` API** built only on those register calls (`signalkit.hal`)
 - **A driver for ESP32 boards running ESP-SDR** (raw I/Q bursts from the Wi-Fi radio, `signalkit.ll.espsdr` + `signalkit.hal.BurstRadio`)
-- **A plugin framework** with 30 built-in apps, a radio arbiter that shares two dongles between them, and an MCP server so an agent can use all of it (`signalkit.core`, `signalkit.apps`)
+- **Radio-agnostic devices** (v0.7): RTL-SDR dongles, ESP-SDR boards and ADALM-Pluto / Pluto+ behind two shared APIs, with capabilities the arbiter matches apps against ([docs/DEVICES.md](docs/DEVICES.md))
+- **A plugin framework** with 31 built-in apps, an arbiter that lends devices to apps by capability, and an MCP server so an agent can use all of it (`signalkit.core`, `signalkit.apps`)
 
 ```
  agent ◄── MCP: planes_overhead · app_events · run_app · sql_query ...
@@ -106,13 +107,19 @@ The ranked list of ideas, implemented. 🟢 weekend · 🟡 project · 🔴 rese
 | `sferics` | 🟡 | on demand | Lightning crashes and power-line arcing from broadband impulses; `storm` events, mains-periodicity test separates arcing from lightning | — |
 | `wefax` | 🟡 | on demand | HF weather-fax charts: start/stop tones, FM discriminator, slant measured from the phasing pulse and corrected, PNG out. US stations may end soon (NWS proposal, 2026) | — |
 
-**🛰️ Raw GHz (needs an ESP32 with ESP-SDR firmware).** Bursts of up to 16,380 samples (0.2 ms at 80 MS/s, 0.8 ms at 20 MS/s) with gaps between them: statistics over many snapshots, not continuous streams.
+**🛰️ Raw GHz (an ESP32 with ESP-SDR firmware, or a Pluto).** Bursts of up to 16,380 samples (0.2 ms at 80 MS/s, 0.8 ms at 20 MS/s) with gaps between them: statistics over many snapshots, not continuous streams. On a Pluto the same apps run unchanged with up to 61.44 MS/s and a 12-bit ADC (5 GHz needs a Pluto+ or the ad9364 setting).
 
 | App | Effort | Runs | What it does | Extra software |
 |-----|--------|------|--------------|----------------|
 | `wifi_weather` | 🟡 | every 30 min | Airtime with 95 % intervals, packet mix (Wi-Fi OFDM vs Bluetooth/802.15.4-style), duration bins and Haar-wavelet "texture" per channel, 2.4 and 5 GHz; recommends the quietest channel | — |
 | `appliance_radar` | 🟡 | continuous | Microwave ovens (wandering constant-envelope magnetron), frequency hoppers, continuous wideband senders; `on`/`off` events with durations, scalogram PNG + `classify_cmd` hook | — |
-| `tx_fingerprint` | 🔴 | continuous | Recognises **your enrolled** devices by their Bluetooth turn-on transients (data-independent CFO from the squared-MSK line pair, I/Q imbalance, ramp time, db4 wavelet energies of ramp and settling); `seen`/`arrived`/`left`; strangers are only counted, never stored | — |
+| `tx_fingerprint` | 🔴 | continuous | Recognises **your enrolled** devices by their Bluetooth turn-on transients (data-independent CFO from the squared-MSK line pair, I/Q imbalance, ramp time, db4 wavelet energies of ramp and settling); `seen`/`arrived`/`left`; strangers are only counted, never stored. Enrollments are kept per receiver | — |
+
+**🧭 Two coherent channels (Pluto+, or a two-channel AD936x).**
+
+| App | Effort | Runs | What it does | Extra software |
+|-----|--------|------|--------------|----------------|
+| `aoa_compass` | 🔴 | on demand | Bearing to a transmitter from the phase difference between two antennas half a wavelength apart (6.2 cm at 2.4 GHz); one-shot calibration removes the receiver's own channel phase; reports front/back pair and coherence | `pyadi-iio` |
 
 **🧠 Fusion (no radio).**
 
@@ -210,6 +217,25 @@ with Radio.open(serial="00000433") as r:
     for iq in r.stream(1 << 16): ...             # gapless; r.samples_streamed / r.rate = time
 ```
 
+### Devices: one API per job, any hardware (`signalkit.hal`, v0.7)
+
+Apps never name hardware. They state what they need (`Needs`: streaming or snapshots, frequency span, gapless rate, channels, phase coherence, HF), every configured device declares what it can do (`hal.caps_for`), and the arbiter lends each app the first free device that fits.
+
+| Driver | Hardware | Streams (`ctx.radio`) | Snapshots (`ctx.burst`) | Range | Notes |
+|---|---|---|---|---|---|
+| `rtl` | RTL-SDR Blog V3/V4, Nooelec SMArt v5 | ✅ ≤ 2.56 MS/s gapless | via `SnapshotView` | 0.1–28.8 MHz (direct) + 24–1766 MHz | 8-bit; the register-level driver above |
+| `espsdr` | ESP32-C5/S3/... running ESP-SDR | — | ✅ native, ≤ 80 MS/s, 16,380 samples | 2.4 GHz (+5 GHz on C5) | the cheapest raw-GHz eyes |
+| `iio` | ADALM-Pluto, Pluto+ | ✅ ≤ link rate (USB 2 ~4 MS/s; set `stream_rate_hz`) | ✅ via `SnapshotView`, ≤ 61.44 MS/s | 325 MHz–3.8 GHz; Pluto+ 70 MHz–6 GHz | 12-bit; Pluto+ has 2 phase-locked channels |
+
+```toml
+[devices.pluto]          # next to the existing [radios] / [espsdr]; nothing else changes
+driver = "iio"
+uri = "ip:192.168.2.1"   # or the Pluto+'s Ethernet address
+model = "pluto+"
+```
+
+Then `signalkit devices` shows every device's capabilities, `signalkit info --device pluto` opens it, and the snapshot apps can run on either board (whichever is free). Adding a driver is one class plus a capabilities entry: [docs/DEVICES.md](docs/DEVICES.md).
+
 ### DSP (`signalkit.dsp`)
 
 Numpy only: channelizer, one-FFT multi-channel extractor, decimator, a streaming shift-filter-decimate stage that keeps exact sample time, streaming SSB, precise tone and Welch carrier finders, Maidenhead grids, solar elevation, a dependency-free PNG writer, FM/AM demodulation, orthonormal DWT (Haar, db2, db4) with perfect reconstruction, wavelet denoising, scale-energy fingerprints, Morlet CWT scalograms, a SAME encoder/decoder, and a GPS C/A code generator with FFT acquisition.
@@ -238,7 +264,7 @@ See [docs/WRITING_APPS.md](docs/WRITING_APPS.md) for `Needs`, schedules, the con
 
 ## Status: read this
 
-- **Tested against a simulator, not yet on hardware.** 117 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, breathing at 15/min recovered from synthetic CSI, the ESP-SDR protocol including CRC recovery, firmware probing of ESP32 boards, the generated single-dongle config, synthetic Bluetooth devices told apart by their transients while a stranger is rejected, a simulated microwave oven detected, and arrival episodes fused from fingerprint + door + motion events). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
+- **Tested against a simulator, not yet on hardware.** 131 tests cover the register wire formats, PLL math at 10 frequencies, the resampler, R820T2 init and calibration, gain, bias tee, direct sampling, every DSP block (SAME decoded in noise, GPS acquired in noise, DWT perfect reconstruction), the arbiter, schedules, and end-to-end app runs on synthetic signals (including a 59.972 Hz grid read back within 3 mHz from simulated RF hash, walking-then-door patterns in simulated FM multipath, a simulated WWV signal whose time code decodes and whose 3.7 ppm crystal error is measured and then corrected on the next run, a slanted weather fax straightened, breathing at 15/min recovered from synthetic CSI, the ESP-SDR protocol including CRC recovery, firmware probing of ESP32 boards, the generated single-dongle config, capability matching across RTL/ESP-SDR/Pluto, the appliance radar running unchanged on a simulated Pluto, a 30° bearing recovered by two-channel direction finding after calibration, synthetic Bluetooth devices told apart by their transients while a stranger is rejected, a simulated microwave oven detected, and arrival episodes fused from fingerprint + door + motion events). Real-hardware quirks (USB timing, R820T2 corner cases) may still surface on first plug-in: `signalkit regs trace` and `signalkit info` are the first things to run.
 - **External decoders' flags vary by version.** `acars`, `balloons`, `meteor_m` and `gps` (GNSS-SDR) take command templates from the config for that reason.
 - **`phone_audit`, `detect` and `motion` measure energy only.** They never decode anyone's traffic.
 - **ESP-SDR is new (Oct 2026) and partly AI-written by its authors;** the protocol here follows its docs/protocol.md. `tx_fingerprint` is research-grade: expect it to work for a handful of your own devices nearby, and re-enroll if matching drifts.

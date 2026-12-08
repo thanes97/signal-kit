@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0: radio-agnostic
+- **Devices, not dongles.** Every receiver is a device with a driver (`rtl`, `espsdr`, `iio`) and capabilities known before opening it (`hal.caps_for`): frequency ranges, gapless stream rate, snapshot length, channels, phase coherence, bits, HF direct sampling, bias tee, clock accuracy. Override any of them per device.
+- **Apps state requirements.** `Needs` gains `freq_range_hz`, `channels`, `coherent` and `min_rate_hz`. The arbiter lends each app the first free device that fits (`core.arbiter.fits` says why one doesn't), so the same app runs on an RTL dongle, an ESP32 or a Pluto.
+- **ADALM-Pluto / Pluto+ backend** (`hal.IioRadio`, pyadi-iio). It follows the same streaming API as the RTL `Radio`, with two-channel `read_channels`, software ppm correction and a simulator.
+- **`SnapshotView`** puts the snapshot API on any streaming radio. `appliance_radar`, `tx_fingerprint` and `wifi_weather` run unchanged on a Pluto, at up to 61.44 MS/s and 12 bits.
+- **New app `aoa_compass`:** direction finding from two phase-locked channels. It calibrates once, then reports bearings with a coherence score.
+- **Config:** `[devices.<name>]` sits alongside `[radios]` and `[espsdr]` (v0.6 configs work unchanged), and `Config.devices` merges them. `signalkit devices` shows capabilities, `--device NAME` works on `info`, `sweep` and `streamcheck` for any driver, and `doctor` lists devices. `setup` detects Plutos on USB and keeps hand-added devices across re-runs.
+- `tx_fingerprint` keeps enrollments per receiver.
+- CI on GitHub Actions; CONTRIBUTING.md; docs/DEVICES.md (including how to add a driver).
+
 ## 0.6.1
 - `START_HERE.md`: setup in four steps and a first-hour tour.
 - `signalkit run` on an ESP32 app (`wifi_csi`, `appliance_radar`, `tx_fingerprint`, `wifi_weather`) pauses the daemon, which holds the boards' serial ports, and resumes it afterwards (needs sudo).

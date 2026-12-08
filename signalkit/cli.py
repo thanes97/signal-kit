@@ -42,8 +42,21 @@ def parse_value(v: str):
         return v
 
 
-def _radio(args):
-    from .hal import Radio
+def _radio(args, cfg=None):
+    """The streaming device to use: --device NAME (any driver, from the config), else an RTL
+    dongle by --serial (or the first one)."""
+    from .hal import Radio, open_stream
+    name = getattr(args, "device", None)
+    if name:
+        devices = cfg.devices if cfg is not None else {}
+        if name not in devices:
+            sys.exit(f"no device {name!r} in the config (have: {', '.join(devices) or 'none'})")
+        spec = devices[name]
+        if args.sim and spec.get("driver") == "iio":
+            spec = {**spec, "uri": "sim"}
+        if spec.get("driver", "rtl") == "rtl":
+            return Radio.open(serial=spec.get("serial"), sim=args.sim, ppm=float(spec.get("ppm", 0) or 0))
+        return open_stream(spec, float(spec.get("ppm", 0) or 0))
     return Radio.open(serial=args.serial, sim=args.sim, trace=getattr(args, "trace", False))
 
 
@@ -113,16 +126,28 @@ def cmd_devices(args, cfg):
         print(json.dumps([{"serial": "SIM00001", "sim": True}]))
         return
     from dataclasses import asdict
-    from .core.devices import list_esp_ports, list_rtl, probe
-    out = {"rtl_sdr": [asdict(r) for r in list_rtl()],
-           "esp32": [asdict(probe(b) if args.probe else b) for b in list_esp_ports()]}
-    print(json.dumps(out, indent=2))
+    from .core.devices import list_esp_ports, list_pluto, list_rtl, probe
+    from .hal import caps_for
+    configured = {}
+    for name, spec in cfg.devices.items():
+        try:
+            c = caps_for(spec).as_dict()
+        except ValueError as ex:
+            c = {"error": str(ex)}
+        configured[name] = {"driver": spec.get("driver", "rtl"), "caps": c,
+                            **{k: spec[k] for k in ("serial", "port", "uri", "resident") if spec.get(k)}}
+    out = {"configured": configured,
+           "detected": {"rtl_sdr": [asdict(r) for r in list_rtl()],
+                        "esp32": [asdict(probe(b) if args.probe else b) for b in list_esp_ports()],
+                        "pluto": list_pluto()}}
+    print(json.dumps(out, indent=2, default=str))
 
 
 def cmd_setup(args, cfg):
     """Detect hardware, probe ESP32 firmware, print the plan, optionally write the config."""
-    from .core.devices import list_esp_ports, list_rtl, plan_config, probe, to_toml
+    from .core.devices import list_esp_ports, list_pluto, list_rtl, plan_config, probe, to_toml
     rtls = list_rtl()
+    plutos = list_pluto()
     boards = [probe(b) for b in list_esp_ports()]
     lat = lon = None
     old = {}
@@ -136,7 +161,9 @@ def cmd_setup(args, cfg):
         lat, lon = (float(x) for x in args.station.split(","))
     elif old.get("station", {}).get("lat") is not None:       # keep the location on re-runs
         lat, lon = old["station"]["lat"], old["station"].get("lon")
-    plan, notes = plan_config(rtls, boards, lat, lon)
+    plan, notes = plan_config(rtls, boards, lat, lon, plutos=plutos)
+    for name, spec in (old.get("devices") or {}).items():     # keep hand-added devices (Pluto+ on Ethernet)
+        plan.setdefault("devices", {}).setdefault(name, spec)
     for role, spec in plan.get("radios", {}).items():         # keep measured ppm per dongle
         for o in old.get("radios", {}).values():
             if o.get("serial") == spec.get("serial") and o.get("ppm"):
@@ -144,6 +171,8 @@ def cmd_setup(args, cfg):
     print(f"RTL-SDR dongles: {len(rtls)}")
     for r in rtls:
         print(f"  #{r.index}: {r.manufacturer or '?'} {r.product or '?'}  serial {r.serial or '?'}")
+    if plutos:
+        print(f"Plutos: {len(plutos)}")
     print(f"ESP32 boards: {len(boards)}")
     for b in boards:
         print(f"  {b.device}: {b.role}{' (' + b.family + ')' if b.family else ''}")
@@ -166,12 +195,12 @@ def cmd_setup(args, cfg):
 
 
 def cmd_info(args, cfg):
-    with _radio(args) as r:
+    with _radio(args, cfg) as r:
         print(json.dumps(r.status(), indent=2))
 
 
 def cmd_streamcheck(args, cfg):
-    with _radio(args) as r:
+    with _radio(args, cfg) as r:
         if args.rate:
             r.set_sample_rate(parse_freq(args.rate))
         print(json.dumps(r.check_stream(args.seconds), indent=2))
@@ -179,7 +208,7 @@ def cmd_streamcheck(args, cfg):
 
 def cmd_sweep(args, cfg):
     import numpy as np
-    with _radio(args) as r:
+    with _radio(args, cfg) as r:
         r.set_gain(args.gain)
         f, p = r.sweep(parse_freq(args.start), parse_freq(args.stop), bin_hz=args.bin)
         floor = float(np.median(p))
@@ -264,9 +293,10 @@ def cmd_doctor(args, cfg):
               "mcp": importlib.util.find_spec("mcp") is not None,
               "skyfield": importlib.util.find_spec("skyfield") is not None,
               "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
-              "pyserial (wifi_csi)": importlib.util.find_spec("serial") is not None}
+              "pyserial (wifi_csi)": importlib.util.find_spec("serial") is not None,
+              "pyadi-iio (Pluto)": importlib.util.find_spec("adi") is not None}
     for prog in ["rtl_433", "readsb", "redsea", "mlat-client", "acarsdec", "dumpvdl2", "satdump",
-                 "gnss-sdr", "jt9", "wsprd", "systemctl", "launchctl", "docker"]:
+                 "gnss-sdr", "jt9", "wsprd", "systemctl", "launchctl", "docker", "iio_info"]:
         checks[prog] = shutil.which(prog) is not None
     for k, ok in checks.items():
         print(f"{'ok ' if ok else '-- '} {k}")
@@ -274,9 +304,19 @@ def cmd_doctor(args, cfg):
     if cfg.station.get("lat") is None:
         print("note: set [station] lat/lon for house_scan, adsb_weather, mlat, gps, meteor_m, "
               "flare_watch, propagation, ft8_map")
-    for role, spec in cfg["radios"].items():
-        print(f"radio {role}: serial {spec.get('serial')}  antenna {spec.get('antenna', 'vhf')}  "
-              f"ppm {spec.get('ppm', 0)}  resident {spec.get('resident')}")
+    from .hal import caps_for
+    for name, spec in cfg.devices.items():
+        try:
+            c = caps_for(spec)
+        except ValueError as ex:
+            print(f"device {name}: !! {ex}")
+            continue
+        span = ", ".join(f"{a / 1e6:g}-{b / 1e6:g}" for a, b in c.ranges_hz)
+        mode = f"stream <= {c.stream_rate_hz / 1e6:g} MS/s" if c.streams else "snapshots"
+        where = spec.get("serial") or spec.get("port") or spec.get("uri") or ""
+        print(f"device {name}: {c.driver} {where}  {span} MHz  {mode}  ch {c.channels}"
+              f"{' coherent' if c.coherent else ''}  ppm {spec.get('ppm', 0)}"
+              f"{'  resident ' + spec['resident'] if spec.get('resident') else ''}")
     if args.hardware:
         _doctor_hardware(cfg)
 
@@ -331,7 +371,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def radio_opts(sp):
-        sp.add_argument("--serial", help="device serial (e.g. 00000433)")
+        sp.add_argument("--device", help="device name from the config (any driver: rtl, iio, ...)")
+        sp.add_argument("--serial", help="RTL dongle serial (e.g. 00000433)")
         sp.add_argument("--sim", action="store_true", help="use the simulator instead of hardware")
 
     s = sub.add_parser("apps", help="list apps"); s.add_argument("--json", action="store_true")
@@ -344,7 +385,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("daemon", help="run enabled apps on their schedules")
     s.add_argument("--apps", help="comma-separated override of daemon.enabled")
     s.add_argument("--sim", action="store_true"); s.set_defaults(fn=cmd_daemon)
-    s = sub.add_parser("devices", help="list RTL-SDR dongles and ESP32 boards"); radio_opts(s)
+    s = sub.add_parser("devices", help="configured devices with capabilities, plus what's plugged in")
+    radio_opts(s)
     s.add_argument("--probe", action="store_true", help="open each ESP32 and identify its firmware")
     s.set_defaults(fn=cmd_devices)
     s = sub.add_parser("setup", help="detect hardware and write a matching config")

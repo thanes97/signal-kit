@@ -33,7 +33,7 @@ signalkit events --hours 1                                    # everything the a
 sudo signalkit run wifi_csi --seconds 120                     # sit still, then walk around: watch it change
 sudo signalkit run appliance_radar --seconds 120              # start the microwave during this one
 sudo signalkit run tx_fingerprint --arg enroll="My phone" --arg seconds=60   # phone next to board 1, Bluetooth on
-signalkit apps                                                # all 30 apps and what they need
+signalkit apps                                                # all 31 apps and what they need
 ```
 
 Then point your agent at `signalkit-mcp` (see the README, "Connect your agent"). Ask it things like *"when did someone last walk past the kitchen?"*, *"what's been on 433 MHz today?"* or *"is the microwave running?"*

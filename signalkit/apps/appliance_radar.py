@@ -83,7 +83,7 @@ class ApplianceRadar(App):
     title = "Appliance radar (2.4 GHz raw bursts)"
     summary = "Detects microwave ovens, frequency hoppers and continuous wideband senders from ESP32 raw I/Q; on/off events with durations."
     tier = "project"
-    needs = Needs(radio=None, burst=True)
+    needs = Needs(radio=None, burst=True, freq_range_hz=(2400e6, 2500e6))
     schedule = Continuous()
     defaults = {"freqs_mhz": [2412, 2437, 2450, 2462, 2475], "freqs_5_mhz": [5745, 5785, 5825],
                 "rate_msps": 40, "snapshots_per_freq": 6, "window_s": 10, "thresholds": {

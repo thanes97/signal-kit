@@ -21,18 +21,48 @@ RadioFactory = Callable[[str | None, int], "object"]
 
 
 def default_radio_factory(serial: str | None, ppm: float):
+    """Open an RTL dongle (kept for the RTL path and for tests that pass their own)."""
     from ..hal import Radio
     return Radio.open(serial=serial, ppm=ppm)
 
 
-_BURST_LOCKS: dict[str, threading.Lock] = {}
-
-
-def default_burst_factory(config: Config):
-    """Open the configured ESP-SDR board ([espsdr] port/baud)."""
+def default_burst_factory(config: Config, spec: dict | None = None):
+    """Open an ESP-SDR board: `spec` from Config.devices, else the legacy [espsdr] table."""
     from ..hal import BurstRadio
-    spec = config.data.get("espsdr", {})
+    spec = spec or config.data.get("espsdr", {})
     return BurstRadio.open(spec.get("port"), int(spec.get("baud", 2_000_000)))
+
+
+def default_device_factory(spec: dict, ppm: float, kind: str):
+    """Open any non-RTL, non-ESP-SDR device (today: iio) as a stream or snapshot device."""
+    from ..hal import open_snapshot, open_stream
+    return open_snapshot(spec, ppm) if kind == "snapshot" else open_stream(spec, ppm)
+
+
+def _call_burst_factory(factory, config, spec):
+    import inspect
+    try:
+        n = len(inspect.signature(factory).parameters)
+    except (TypeError, ValueError):
+        n = 1
+    return factory(config, spec) if n >= 2 else factory(config)
+
+
+def _open(lease, kind: str, config: Config, ppm: float, radio_factory, burst_factory, device_factory):
+    """One device, opened for the job: RTL via radio_factory, ESP-SDR via burst_factory, the
+    rest via device_factory. Snapshot jobs on a streaming device get a SnapshotView."""
+    from ..hal import SnapshotView
+    driver = lease.driver
+    if driver == "espsdr":
+        if kind != "snapshot":
+            raise RuntimeError(f"{lease.name} (ESP-SDR) takes snapshots only")
+        return _call_burst_factory(burst_factory, config, lease.spec)
+    if driver == "rtl":
+        radio = radio_factory(lease.serial, ppm)
+        if kind == "snapshot":
+            return SnapshotView(radio, lease.caps, lease.name, default_samples=lease.spec.get("snapshot_n"))
+        return radio
+    return device_factory(lease.spec, ppm, kind)
 
 
 def _prepare_radio(radio, app: App, cfg: dict) -> None:
@@ -70,7 +100,8 @@ def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter |
             args: dict | None = None, end_time: float | None = None,
             stop: threading.Event | None = None,
             radio_factory: RadioFactory = default_radio_factory,
-            burst_factory=default_burst_factory) -> None:
+            burst_factory=default_burst_factory,
+            device_factory=default_device_factory) -> None:
     app = app_cls()
     app_cfg = config.app_config(app.name, app.defaults)
     ctx = Context(app=app, config=app_cfg, store=store, station=config.station,
@@ -78,50 +109,43 @@ def run_app(app_cls: type[App], config: Config, store: Store, arbiter: Arbiter |
                   end_time=end_time, stop=stop or threading.Event())
     ctx.data_dir.mkdir(parents=True, exist_ok=True)
     app.setup(ctx)
-    if app.needs.burst:
-        # One client at a time per ESP-SDR board (the firmware leases the receiver too).
-        port = str(config.data.get("espsdr", {}).get("port"))
-        lock = _BURST_LOCKS.setdefault(port, threading.Lock())
-        if not lock.acquire(timeout=config["arbiter"]["lease_timeout_s"]):
-            raise TimeoutError(f"ESP-SDR board {port} busy")
-        try:
-            ctx.burst = burst_factory(config)
-            try:
-                app.run(ctx)
-            finally:
-                ctx.burst.close()
-        finally:
-            lock.release()
-        return
-    want = app_cfg.get("radio", app.needs.radio)
-    if not want:
+    needs = app.needs
+    kind = needs.kind
+    if kind is None:
         app.run(ctx)
         return
+    want = app_cfg.get("radio", app_cfg.get("device", needs.radio or "any"))
     arbiter = arbiter or Arbiter.from_config(config)
     timeout = config["arbiter"]["lease_timeout_s"]
-    with arbiter.lease(want, app.name, timeout_s=timeout, band=app.needs.band) as lease:
+    with arbiter.lease(want, app.name, timeout_s=timeout, band=needs.band, needs=needs, kind=kind,
+                       app_cfg={**app_cfg, **ctx.args}) as lease:
         ctx.radio_role, ctx.radio_serial = lease.role, lease.serial
         ctx.antenna = lease.antenna
-        if app.needs.external:
+        ctx.device = lease.name
+        ctx.caps = lease.caps
+        if kind == "external":
             app.run(ctx)
             return
         ppm = lease.ppm
         if not ppm:
             ppm = calibrated_ppm(store, lease.serial, config) or 0.0
-        radio = radio_factory(lease.serial, ppm)
+        dev = _open(lease, kind, config, ppm, radio_factory, burst_factory, device_factory)
         try:
-            _prepare_radio(radio, app, {**ctx.config, **ctx.args})
-            ctx.radio = radio
+            if kind == "snapshot":
+                ctx.burst = dev
+            else:
+                _prepare_radio(dev, app, {**ctx.config, **ctx.args})
+                ctx.radio = dev
             app.run(ctx)
         finally:
-            radio.close()
+            dev.close()
 
 
 # ---------------------------------------------------------------- daemon
 class Daemon:
     def __init__(self, config: Config, enabled: list[str] | None = None,
                  radio_factory: RadioFactory = default_radio_factory,
-                 burst_factory=default_burst_factory):
+                 burst_factory=default_burst_factory, device_factory=default_device_factory):
         self.config = config
         self.store = Store(config.db_path)
         self.arbiter = Arbiter.from_config(config)
@@ -130,6 +154,7 @@ class Daemon:
         self.stop = threading.Event()
         self.radio_factory = radio_factory
         self.burst_factory = burst_factory
+        self.device_factory = device_factory
         self.threads: list[threading.Thread] = []
 
     def start(self) -> None:
@@ -186,7 +211,8 @@ class Daemon:
             try:
                 run_app(app_cls, self.config, self.store, self.arbiter,
                         end_time=end.timestamp() if end else None, stop=self.stop,
-                        radio_factory=self.radio_factory, burst_factory=self.burst_factory)
+                        radio_factory=self.radio_factory, burst_factory=self.burst_factory,
+                        device_factory=self.device_factory)
                 backoff = 5
             except Exception:
                 log.error("%s crashed:\n%s", app_cls.name, traceback.format_exc())

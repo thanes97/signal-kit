@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "signalkit"
-version = "0.6.1"
-description = "RTL-SDR + ESP32 radios, one agent: register-level drivers, Radio API, and plugin apps."
+version = "0.7.0"
+description = "Radio-agnostic listening post for your agent: RTL-SDR, ESP32 (ESP-SDR) and ADALM-Pluto/Pluto+ behind one API, plus plugin apps."
 readme = "README.md"
 license = { text = "GPL-2.0-or-later" }
 requires-python = ">=3.11"
@@ -17,8 +17,9 @@ space = ["skyfield"]
 voice = ["faster-whisper"]
 csi = ["pyserial"]
 flash = ["esptool>=5"]
+pluto = ["pyadi-iio"]
 dev = ["pytest"]
-all = ["mcp", "skyfield", "faster-whisper", "scipy", "pyserial"]
+all = ["mcp", "skyfield", "faster-whisper", "scipy", "pyserial", "pyadi-iio"]
 
 [project.scripts]
 signalkit = "signalkit.cli:main"
